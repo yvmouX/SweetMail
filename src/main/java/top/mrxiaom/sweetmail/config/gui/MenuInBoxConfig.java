@@ -148,7 +148,7 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                 ListX<MailWithStatus> inBox = gui.getInBox();
                 if (iconIndex >= 0 && iconIndex < inBox.size()) {
                     MailWithStatus mail = inBox.get(iconIndex);
-                    ItemStack icon = ItemStackUtil.resolveBundle(target, mail.generateIcon(gui.getPlayer()), mail.attachments);
+                    ItemStack icon = ItemStackUtil.resolveBundle(target, iconSlot.resolveBaseIcon(gui.getPlayer(), mail), mail.attachments);
                     String sender = mail.senderDisplay.trim().isEmpty()
                             ? Util.getPlayerName(mail.sender) : mail.senderDisplay;
                     String receiver = mail.receivers.size() == 1
@@ -408,6 +408,9 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                         if (!mail.read) { // 只要是左键，无论何种方式，都标为已读
                             mail.read = true;
                             refreshPlaceholdersCacheAfterClose = true;
+                            if (created != null) {
+                                applyIcon(this, created::setItem, player, slot);
+                            }
                             // 不需要等待标记已读完成，直接异步调用即可
                             plugin.getScheduler().runTaskAsync(() -> plugin.getMailDatabase().markRead(mail.uuid, targetKey));
                         }
@@ -453,7 +456,10 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                             });
                         } else {
                             // 右键 预览附件
-
+                            if (!mail.read) {
+                                mail.read = true;
+                                refreshPlaceholdersCacheAfterClose = true;
+                            }
                             // 不需要等待标记已读完成，直接异步调用即可
                             plugin.getScheduler().runTaskAsync(() -> plugin.getMailDatabase().markRead(mail.uuid, targetKey));
                             // 打开附件浏览菜单

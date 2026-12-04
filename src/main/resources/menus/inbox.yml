@@ -59,6 +59,17 @@ items:
   格:
     redirect: 无
     display: '&e&l%title%'
+    # 可选：按阅读/附件状态覆盖邮件显示图标（不配置则使用邮件自身图标）
+    # status-icons:
+    #   unread:
+    #     material: ARROW
+    #     custom-model: 3342
+    #   read:
+    #     material: ARROW
+    #     custom-model: 3343
+    #   unclaimed:
+    #     material: ARROW
+    #     custom-model: 3344
     # lore分割部分，可自由定义，在下面的 lore-content 中使用
     lore-parts:
       part1:

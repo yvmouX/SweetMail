@@ -3,6 +3,7 @@ package top.mrxiaom.sweetmail.config.gui.entry;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.Nullable;
 import top.mrxiaom.sweetmail.attachments.IAttachment;
 import top.mrxiaom.sweetmail.config.AbstractMenuConfig;
 import top.mrxiaom.sweetmail.database.entry.MailWithStatus;
@@ -30,6 +31,53 @@ public class IconSlot {
     private String receiverAndSoOn;
     private List<String> attachmentAndSoOnLore;
     private int attachmentAndSoOnCount;
+    @Nullable
+    private StatusIcon unreadIcon;
+    @Nullable
+    private StatusIcon readIcon;
+    @Nullable
+    private StatusIcon unclaimedIcon;
+
+    public static class StatusIcon {
+        public final String material;
+        @Nullable
+        public final Integer customModel;
+        public final boolean glow;
+
+        public StatusIcon(String material, @Nullable Integer customModel, boolean glow) {
+            this.material = material;
+            this.customModel = customModel;
+            this.glow = glow;
+        }
+
+        public ItemStack createItem(Player viewer) {
+            ItemStack item = ItemStackUtil.getItem(viewer, material);
+            if (customModel != null) {
+                ItemStackUtil.setCustomModelData(item, customModel);
+            }
+            if (glow) {
+                ItemStackUtil.setGlow(item);
+            }
+            return item;
+        }
+
+        @Nullable
+        public static StatusIcon load(ConfigurationSection parent, String key) {
+            if (!parent.contains(key)) return null;
+            if (parent.isConfigurationSection(key)) {
+                ConfigurationSection sec = parent.getConfigurationSection(key);
+                if (sec == null) return null;
+                String material = sec.getString("material", "").trim();
+                if (material.isEmpty()) return null;
+                Integer customModel = sec.contains("custom-model") ? sec.getInt("custom-model") : null;
+                boolean glow = sec.getBoolean("glow", false);
+                return new StatusIcon(material, customModel, glow);
+            }
+            String material = parent.getString(key, "").trim();
+            if (material.isEmpty()) return null;
+            return new StatusIcon(material, null, false);
+        }
+    }
 
     public IconSlot(AbstractMenuConfig.Icon base) {
         this.base = base;
@@ -41,6 +89,22 @@ public class IconSlot {
 
     public String getRedirect() {
         return redirect;
+    }
+
+    public ItemStack resolveBaseIcon(Player viewer, MailWithStatus mail) {
+        StatusIcon statusIcon = selectStatusIcon(mail);
+        return statusIcon != null ? statusIcon.createItem(viewer) : mail.generateIcon(viewer);
+    }
+
+    @Nullable
+    private StatusIcon selectStatusIcon(MailWithStatus mail) {
+        if (!mail.read) {
+            return unreadIcon;
+        }
+        if (!mail.used && !mail.attachments.isEmpty() && unclaimedIcon != null) {
+            return unclaimedIcon;
+        }
+        return readIcon;
     }
 
     @SafeVarargs
@@ -179,6 +243,12 @@ public class IconSlot {
         icon.receiverAndSoOn = section.getString(key + ".lore-format.and-so-on", "");
         icon.attachmentAndSoOnLore = section.getStringList(key + ".lore-format.attachment-and-so-on.lore");
         icon.attachmentAndSoOnCount = section.getInt(key + ".lore-format.attachment-and-so-on.max-count", 7);
+        ConfigurationSection statusIcons = section.getConfigurationSection(key + ".status-icons");
+        if (statusIcons != null) {
+            icon.unreadIcon = StatusIcon.load(statusIcons, "unread");
+            icon.readIcon = StatusIcon.load(statusIcons, "read");
+            icon.unclaimedIcon = StatusIcon.load(statusIcons, "unclaimed");
+        }
         return icon;
     }
 }
