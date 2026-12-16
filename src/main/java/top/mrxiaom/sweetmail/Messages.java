@@ -166,6 +166,9 @@ public enum Messages implements IHolderAccessor {
         inventory_full("&e背包空间不足，请至少腾出 &f%need% &e格空位后再操作"),
         inventory_full_all("&e背包空间不足，无法领取附件 &7(剩余 &f%skipped% &7封邮件待领取)"),
         inventory_full_partial("&a已领取 &f%claimed% &a封邮件的附件，因背包空间不足仍有 &e%skipped% &a封未领取"),
+        already_claimed("&e该邮件的附件已被领取"),
+        claim_all_summary("&a成功一键领取了 &f%claimed% &a封邮件的附件"),
+        claim_all_more("&a本次已领取 &f%claimed% &a封邮件，收件箱仍有更多未领附件，可再次点击一键领取"),
         read_all("&a所有未读邮件已标为已读"),
         ;
 
@@ -206,6 +209,7 @@ public enum Messages implements IHolderAccessor {
     public enum Join implements IHolderAccessor {
         text("&e你有 &b%count% &e封未读邮件 &7[&a点击查看&7]"),
         text_online("&e你有一封新的未读邮件 &7[&a点击查看&7]"),
+        text_online_multi("&e你收到了 &b%count% &e封新的未读邮件 &7[&a点击查看&7]"),
         hover(Lists.newArrayList("&e点击打开收件箱")),
         command("/sweetmail inbox unread"),
         ;

@@ -67,6 +67,28 @@ notice:
   # 然后在该检查是否有未读邮件时，执行控制台命令:
   # sweetmail admin check 玩家名
   check-on-join: true
+  # 在线玩家短时间内收到多封新邮件时的通知合并防抖延迟（tick，20 tick = 1 秒；设为 0 表示立即逐封通知）
+  merge-delay-ticks: 20
+
+# 收件箱一键领取与性能保护配置（支持 /mail reload 热重载）
+inbox:
+  # 单次「一键领取」最多处理的邮件封数（<= 0 表示不限制；大服建议 50~150，避免单 Tick 处理过多附件卡顿）
+  claim-all-batch-limit: 100
+  # 「一键领取」达到该封数时合并为单条汇总提示与单条后台日志，避免刷屏（<= 0 表示始终逐封输出）
+  claim-all-summary-threshold: 5
+
+# 历史邮件自动清理（支持 /mail reload 热重载，防止大服长期运行后数据库表无限膨胀）
+cleanup:
+  # 是否启用定时自动清理
+  enable: true
+  # 清理任务执行间隔（分钟，最小 5 分钟）
+  interval-minutes: 60
+  # 保留「已读且已领取附件（或无附件已读）」的邮件天数（<= 0 表示不清理此类邮件）
+  keep-claimed-days: 30
+  # 保留所有邮件（含未读/未领附件）的最大天数（<= 0 表示永不自动删除未领邮件，默认 0 防止误删玩家奖励）
+  keep-all-days: 0
+  # 单轮清理最多删除的邮件状态条数（分批清理，避免长事务锁表）
+  batch-size: 500
 
 # 是否检查插件兼容性
 check-compatible:

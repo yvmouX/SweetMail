@@ -50,15 +50,15 @@ public class Placeholder extends PlaceholderExpansion {
             return String.valueOf(MenuDraftConfig.inst().getDraftOutdateHours(player));
         }
         if (params.equalsIgnoreCase("inbox_total")) {
-            MailCountInfo info = plugin.getMailDatabase().getInBoxCount(player);
+            MailCountInfo info = plugin.getMailDatabase().getInBoxCountCachedOrAsync(player);
             return String.valueOf(info.totalCount);
         }
         if (params.equalsIgnoreCase("inbox_unread")) {
-            MailCountInfo info = plugin.getMailDatabase().getInBoxCount(player);
+            MailCountInfo info = plugin.getMailDatabase().getInBoxCountCachedOrAsync(player);
             return String.valueOf(info.unreadCount);
         }
         if (params.equalsIgnoreCase("inbox_used")) {
-            MailCountInfo info = plugin.getMailDatabase().getInBoxCount(player);
+            MailCountInfo info = plugin.getMailDatabase().getInBoxCountCachedOrAsync(player);
             return String.valueOf(info.usedCount);
         }
         return super.onPlaceholderRequest(player, params);

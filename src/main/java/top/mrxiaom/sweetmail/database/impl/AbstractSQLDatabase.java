@@ -22,8 +22,10 @@ import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import static top.mrxiaom.sweetmail.func.AbstractPluginHolder.t;
 
@@ -68,9 +70,47 @@ public abstract class AbstractSQLDatabase implements IMailDatabaseReloadable {
                     ");")) {
                 ps.execute();
             }
+            // 为高频查询字段自动创建二级索引，避免收件箱/发件箱/未读计数及清理任务全表扫描
+            ensureIndex(conn, TABLE_STATUS, "idx_" + TABLE_STATUS + "_rcv_ur", "`receiver`, `used`, `read`, `uuid`");
+            ensureIndex(conn, TABLE_BOX, "idx_" + TABLE_BOX + "_snd_t", "`sender`, `time`");
+            ensureIndex(conn, TABLE_BOX, "idx_" + TABLE_BOX + "_t", "`time`");
         } catch (SQLException e) {
             handleException(e);
         }
+    }
+
+    private void ensureIndex(Connection conn, String tableName, String indexName, String columnsSql) {
+        try {
+            if (hasIndex(conn, tableName, indexName)) {
+                return;
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "CREATE INDEX `" + indexName + "` ON `" + tableName + "`(" + columnsSql + ");"
+            )) {
+                ps.execute();
+            }
+            plugin.info("已为数据表 " + tableName + " 创建索引 " + indexName);
+        } catch (SQLException e) {
+            String msg = e.getMessage();
+            String lower = msg == null ? "" : msg.toLowerCase(Locale.ROOT);
+            if (e.getErrorCode() == 1061 || lower.contains("already exists") || lower.contains("duplicate key name")) {
+                return;
+            }
+            handleException(e);
+        }
+    }
+
+    private boolean hasIndex(Connection conn, String tableName, String indexName) throws SQLException {
+        DatabaseMetaData meta = conn.getMetaData();
+        try (ResultSet rs = meta.getIndexInfo(conn.getCatalog(), null, tableName, false, false)) {
+            while (rs.next()) {
+                String existing = rs.getString("INDEX_NAME");
+                if (existing != null && existing.equalsIgnoreCase(indexName)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     protected abstract String insertStatusSentence(boolean attachments);
@@ -111,12 +151,18 @@ public abstract class AbstractSQLDatabase implements IMailDatabaseReloadable {
                     ps.execute();
                 }
                 try (PreparedStatement ps = conn.prepareStatement(insertStatusSentence(!mail.attachments.isEmpty()))) {
+                    int batchCount = 0;
                     for (String receiver : new HashSet<>(mail.receivers)) {
                         ps.setString(1, mail.uuid);
                         ps.setString(2, receiver);
                         ps.addBatch();
+                        if (++batchCount % 1000 == 0) {
+                            ps.executeBatch();
+                        }
                     }
-                    ps.executeBatch();
+                    if (batchCount % 1000 != 0) {
+                        ps.executeBatch();
+                    }
                 }
                 success = true;
             } catch (SQLException e) {
@@ -152,56 +198,39 @@ public abstract class AbstractSQLDatabase implements IMailDatabaseReloadable {
 
     @Override
     public List<MailWithStatus> getInBoxUnused(String player) {
+        return getInBoxUnused(player, 0);
+    }
+
+    @Override
+    public List<MailWithStatus> getInBoxUnused(String player, int limit) {
         List<MailWithStatus> mailList = new ArrayList<>();
         try (Connection conn = getConnection()) {
-            schema().getInBoxUnused(conn, TABLE_BOX, TABLE_STATUS, mailList, player);
+            schema().getInBoxUnused(conn, TABLE_BOX, TABLE_STATUS, mailList, player, limit);
         } catch (SQLException | IOException e) {
             handleException(e);
         }
         return mailList;
     }
 
-
+    @Override
     public MailCountInfo getInBoxCount(String player) {
-        try (Connection conn = getConnection()) {
-            int totalCount, unreadCount, usedCount;
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT COUNT(*) FROM `" + TABLE_STATUS + "` WHERE `receiver`=?"
-            )) {
-                ps.setString(1, player);
-                try (ResultSet result = ps.executeQuery()) {
-                    if (result.next()) {
-                        totalCount = result.getInt(1);
-                    } else {
-                        totalCount = 0;
-                    }
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT " +
+                     "  COUNT(*), " +
+                     "  COALESCE(SUM(CASE WHEN `read` = 0 OR `used` = 0 THEN 1 ELSE 0 END), 0), " +
+                     "  COALESCE(SUM(CASE WHEN `used` = 1 THEN 1 ELSE 0 END), 0) " +
+                     "FROM `" + TABLE_STATUS + "` WHERE `receiver` = ?;"
+             )) {
+            ps.setString(1, player);
+            try (ResultSet result = ps.executeQuery()) {
+                if (result.next()) {
+                    int totalCount = result.getInt(1);
+                    int unreadCount = result.getInt(2);
+                    int usedCount = result.getInt(3);
+                    return new MailCountInfo(unreadCount, usedCount, totalCount);
                 }
             }
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT COUNT(*) FROM `" + TABLE_STATUS + "` WHERE `receiver`=? AND (`read` = 0 OR `used` = 0)"
-            )) {
-                ps.setString(1, player);
-                try (ResultSet result = ps.executeQuery()) {
-                    if (result.next()) {
-                        unreadCount = result.getInt(1);
-                    } else {
-                        unreadCount = 0;
-                    }
-                }
-            }
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT COUNT(*) FROM `" + TABLE_STATUS + "` WHERE `receiver`=? AND `used`=1"
-            )) {
-                ps.setString(1, player);
-                try (ResultSet result = ps.executeQuery()) {
-                    if (result.next()) {
-                        usedCount = result.getInt(1);
-                    } else {
-                        usedCount = 0;
-                    }
-                }
-            }
-            return new MailCountInfo(unreadCount, usedCount, totalCount);
         } catch (SQLException e) {
             handleException(e);
         }
@@ -246,7 +275,7 @@ public abstract class AbstractSQLDatabase implements IMailDatabaseReloadable {
         try (Connection conn = getConnection()) {
             try (PreparedStatement ps = conn.prepareStatement("UPDATE `" + TABLE_STATUS + "` " +
                     "SET `read` = 1 " +
-                    "WHERE `receiver` = ?;")) {
+                    "WHERE `receiver` = ? AND `read` = 0;")) {
                 ps.setString(1, receiver);
                 ps.execute();
             }
@@ -257,6 +286,7 @@ public abstract class AbstractSQLDatabase implements IMailDatabaseReloadable {
 
     @Override
     public void markUsed(List<String> uuidList, String receiver) {
+        if (uuidList == null || uuidList.isEmpty()) return;
         try (Connection conn = getConnection()) {
             try (PreparedStatement ps = conn.prepareStatement("UPDATE `" + TABLE_STATUS + "` " +
                     "SET `used` = 1, `read` = 1 " +
@@ -270,6 +300,160 @@ public abstract class AbstractSQLDatabase implements IMailDatabaseReloadable {
             }
         } catch (SQLException e) {
             handleException(e);
+        }
+    }
+
+    @Override
+    public List<String> tryClaimMails(List<String> uuidList, String receiver) {
+        List<String> claimed = new ArrayList<>();
+        if (uuidList == null || uuidList.isEmpty() || receiver == null || receiver.isEmpty()) {
+            return claimed;
+        }
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE `" + TABLE_STATUS + "` " +
+                     "SET `used` = 1, `read` = 1 " +
+                     "WHERE `uuid` = ? AND `receiver` = ? AND `used` = 0;"
+             )) {
+            for (String uuid : uuidList) {
+                ps.setString(1, uuid);
+                ps.setString(2, receiver);
+                if (ps.executeUpdate() > 0) {
+                    claimed.add(uuid);
+                }
+            }
+        } catch (SQLException e) {
+            handleException(e);
+        }
+        return claimed;
+    }
+
+    @Override
+    public void rollbackClaimedMails(List<String> uuidList, String receiver) {
+        if (uuidList == null || uuidList.isEmpty() || receiver == null || receiver.isEmpty()) return;
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE `" + TABLE_STATUS + "` " +
+                     "SET `used` = 0 " +
+                     "WHERE `uuid` = ? AND `receiver` = ? AND `used` = 1;"
+             )) {
+            for (String uuid : uuidList) {
+                ps.setString(1, uuid);
+                ps.setString(2, receiver);
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        } catch (SQLException e) {
+            handleException(e);
+        }
+    }
+
+    @Override
+    public int cleanupOldMails(long claimedCutoffMs, long allCutoffMs, int batchSize) {
+        if (batchSize <= 0 || (claimedCutoffMs <= 0L && allCutoffMs <= 0L)) {
+            return 0;
+        }
+        int deletedStatuses = 0;
+        Set<String> candidateUuids = new LinkedHashSet<>();
+        try (Connection conn = getConnection()) {
+            int remaining = batchSize;
+            if (claimedCutoffMs > 0L && remaining > 0) {
+                int removed = deleteExpiredStatuses(conn, claimedCutoffMs, true, remaining, candidateUuids);
+                deletedStatuses += removed;
+                remaining -= removed;
+            }
+            if (allCutoffMs > 0L && remaining > 0) {
+                int removed = deleteExpiredStatuses(conn, allCutoffMs, false, remaining, candidateUuids);
+                deletedStatuses += removed;
+            }
+            long orphanCutoff = Math.max(claimedCutoffMs, allCutoffMs);
+            if (!candidateUuids.isEmpty() || orphanCutoff > 0L) {
+                deleteOrphanBoxes(conn, candidateUuids, orphanCutoff, batchSize);
+            }
+        } catch (SQLException e) {
+            handleException(e);
+        }
+        return deletedStatuses;
+    }
+
+    private int deleteExpiredStatuses(Connection conn, long cutoffMs, boolean onlyClaimed, int limit, Set<String> candidateUuids) throws SQLException {
+        List<String[]> pairs = new ArrayList<>();
+        String sql = "SELECT S.`uuid`, S.`receiver` " +
+                "FROM `" + TABLE_BOX + "` AS B " +
+                "INNER JOIN `" + TABLE_STATUS + "` AS S ON S.`uuid` = B.`uuid` " +
+                "WHERE B.`time` < ?" + (onlyClaimed ? " AND S.`read` = 1 AND S.`used` = 1" : "") + " " +
+                "LIMIT ?;";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setTimestamp(1, new Timestamp(cutoffMs));
+            ps.setInt(2, limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String uuid = rs.getString(1);
+                    String receiver = rs.getString(2);
+                    pairs.add(new String[]{uuid, receiver});
+                    candidateUuids.add(uuid);
+                }
+            }
+        }
+        if (pairs.isEmpty()) {
+            return 0;
+        }
+        try (PreparedStatement ps = conn.prepareStatement(
+                "DELETE FROM `" + TABLE_STATUS + "` WHERE `uuid` = ? AND `receiver` = ?;"
+        )) {
+            for (String[] pair : pairs) {
+                ps.setString(1, pair[0]);
+                ps.setString(2, pair[1]);
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+        return pairs.size();
+    }
+
+    private void deleteOrphanBoxes(Connection conn, Set<String> candidateUuids, long cutoffMs, int limit) throws SQLException {
+        Set<String> orphans = new LinkedHashSet<>();
+        if (!candidateUuids.isEmpty()) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT 1 FROM `" + TABLE_STATUS + "` WHERE `uuid` = ? LIMIT 1;"
+            )) {
+                for (String uuid : candidateUuids) {
+                    ps.setString(1, uuid);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (!rs.next()) {
+                            orphans.add(uuid);
+                        }
+                    }
+                }
+            }
+        }
+        if (orphans.size() < limit && cutoffMs > 0L) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT B.`uuid` FROM `" + TABLE_BOX + "` AS B " +
+                    "LEFT JOIN `" + TABLE_STATUS + "` AS S ON S.`uuid` = B.`uuid` " +
+                    "WHERE B.`time` < ? AND S.`uuid` IS NULL " +
+                    "LIMIT ?;"
+            )) {
+                ps.setTimestamp(1, new Timestamp(cutoffMs));
+                ps.setInt(2, limit - orphans.size());
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        orphans.add(rs.getString(1));
+                    }
+                }
+            }
+        }
+        if (orphans.isEmpty()) {
+            return;
+        }
+        try (PreparedStatement ps = conn.prepareStatement(
+                "DELETE FROM `" + TABLE_BOX + "` WHERE `uuid` = ?;"
+        )) {
+            for (String uuid : orphans) {
+                ps.setString(1, uuid);
+                ps.addBatch();
+            }
+            ps.executeBatch();
         }
     }
 

@@ -38,6 +38,10 @@ public interface IMailDatabase {
 
     List<MailWithStatus> getInBoxUnused(String player);
 
+    default List<MailWithStatus> getInBoxUnused(String player, int limit) {
+        return getInBoxUnused(player);
+    }
+
     MailCountInfo getInBoxCount(String player);
 
     /**
@@ -59,6 +63,24 @@ public interface IMailDatabase {
      * @param receiver 接收邮件的玩家
      */
     void markUsed(List<String> uuidList, String receiver);
+
+    /**
+     * 原子占位：仅当 used=0 时更新为 used=1, read=1，返回成功占位的 UUID 列表（杜绝跨服/并发重复领取）
+     */
+    List<String> tryClaimMails(List<String> uuidList, String receiver);
+
+    /**
+     * 回滚尚未成功发放至背包的邮件占位状态（将 used 从 1 恢复为 0）
+     */
+    void rollbackClaimedMails(List<String> uuidList, String receiver);
+
+    /**
+     * 按时间阈值分批清理过期历史邮件状态及孤立邮件正文，返回本次清理的状态条数
+     * @param claimedCutoffMs 已读且已领邮件的过期截止时间戳（<= 0 表示跳过）
+     * @param allCutoffMs 全部邮件（含未领）的过期截止时间戳（<= 0 表示跳过）
+     * @param batchSize 单轮最大清理条数
+     */
+    int cleanupOldMails(long claimedCutoffMs, long allCutoffMs, int batchSize);
 
     /**
      * 彻底删除邮件

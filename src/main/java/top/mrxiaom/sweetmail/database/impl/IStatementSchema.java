@@ -12,4 +12,7 @@ public interface IStatementSchema {
     void getOutBox(Connection conn, String tableBox, ListX<MailWithStatus> mailList, String player, int page, int perPage) throws SQLException, IOException;
     void getInBox(Connection conn, String tableBox, String tableStatus, ListX<MailWithStatus> mailList, boolean unread, String player, int page, int perPage) throws SQLException, IOException;
     void getInBoxUnused(Connection conn, String tableBox, String tableStatus, List<MailWithStatus> mailList, String player) throws SQLException, IOException;
+    default void getInBoxUnused(Connection conn, String tableBox, String tableStatus, List<MailWithStatus> mailList, String player, int limit) throws SQLException, IOException {
+        getInBoxUnused(conn, tableBox, tableStatus, mailList, player);
+    }
 }

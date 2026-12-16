@@ -78,11 +78,21 @@ public class MySQLDatabase extends AbstractSQLDatabase {
         hikariConfig.setDriverClassName(driver);
         plugin.getLogger().info("使用数据库驱动 " + hikariConfig.getDriverClassName());
         hikariConfig.setAutoCommit(true);
-        hikariConfig.setMaxLifetime(120000L);
-        hikariConfig.setIdleTimeout(10000L);
-        hikariConfig.setConnectionTimeout(5000L);
-        hikariConfig.setMinimumIdle(10);
-        hikariConfig.setMaximumPoolSize(100);
+        long maxLifetime = Math.max(30000L, config.getLong("database.pool.max-lifetime", 600000L));
+        long idleTimeout = Math.max(10000L, config.getLong("database.pool.idle-timeout", 60000L));
+        long connectionTimeout = Math.max(1000L, config.getLong("database.pool.connection-timeout", 5000L));
+        int maxPoolSize = Math.max(2, config.getInt("database.pool.maximum-pool-size", 10));
+        int minIdle = Math.max(1, Math.min(maxPoolSize, config.getInt("database.pool.minimum-idle", 2)));
+        hikariConfig.setMaxLifetime(maxLifetime);
+        hikariConfig.setIdleTimeout(idleTimeout);
+        hikariConfig.setConnectionTimeout(connectionTimeout);
+        hikariConfig.setMinimumIdle(minIdle);
+        hikariConfig.setMaximumPoolSize(maxPoolSize);
+        hikariConfig.addDataSourceProperty("cachePrepStmts", "true");
+        hikariConfig.addDataSourceProperty("prepStmtCacheSize", "250");
+        hikariConfig.addDataSourceProperty("prepStmtCacheSqlLimit", "2048");
+        hikariConfig.addDataSourceProperty("useServerPrepStmts", "true");
+        hikariConfig.addDataSourceProperty("rewriteBatchedStatements", "true");
         String host = config.getString("database.host", "localhost");
         int port = config.getInt("database.port", 3306);
         String user = config.getString("database.user", "root");
@@ -91,7 +101,7 @@ public class MySQLDatabase extends AbstractSQLDatabase {
         hikariConfig.setJdbcUrl("jdbc:mysql://" + host + ":" + port + "/" + database + "?useSSL=false&allowPublicKeyRetrieval=true&verifyServerCertificate=false&serverTimezone=UTC");
         hikariConfig.setUsername(user);
         hikariConfig.setPassword(pass);
-        hikariConfig.setConnectionTestQuery("SELECT NOW();");
+        hikariConfig.setConnectionTestQuery("SELECT 1;");
 
         String prefix = config.getString("database.table_prefix", "sweetmail_");
         TABLE_BOX = prefix + "box";

@@ -32,7 +32,10 @@ import top.mrxiaom.sweetmail.utils.Pair;
 import top.mrxiaom.sweetmail.utils.Util;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static top.mrxiaom.sweetmail.config.gui.entry.IconSlot.loadSlot;
 import static top.mrxiaom.sweetmail.utils.Pair.replace;
@@ -48,6 +51,8 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
     String iconGetAllRedirect;
     IconSlot iconSlot;
     int slotsCount;
+    int claimAllBatchLimit = 100;
+    int claimAllSummaryThreshold = 5;
     public MenuInBoxConfig(SweetMail plugin) {
         super(plugin, "menus/inbox.yml");
     }
@@ -59,6 +64,8 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
     @Override
     public void reloadConfig(MemoryConfiguration cfg) {
         super.reloadConfig(cfg);
+        claimAllBatchLimit = cfg.getInt("inbox.claim-all-batch-limit", 100);
+        claimAllSummaryThreshold = cfg.getInt("inbox.claim-all-summary-threshold", 5);
 
         titleAll = config.getString("title-all", "&0收件箱 全部 ( %page%/%max_page% 页)");
         titleAllOther = config.getString("title-all-other", "&0%target% 的收件箱 全部 ( %page%/%max_page% 页)");
@@ -362,6 +369,8 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                         if (!player.getName().equals(target)) return; // 不可代领
                         if (inBox.isEmpty()) return;
                         loading = true;
+                        int batchLimit = claimAllBatchLimit;
+                        int summaryThreshold = claimAllSummaryThreshold;
                         plugin.getScheduler().runTaskAsync(() -> {
                             String targetKey;
                             if (plugin.isOnlineMode()) {
@@ -370,58 +379,127 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                             } else {
                                 targetKey = target;
                             }
-                            List<MailWithStatus> unused = plugin.getMailDatabase().getInBoxUnused(targetKey);
-                            if (unused.isEmpty()) {
-                                loading = false;
+                            int fetchLimit = batchLimit > 0 ? batchLimit + 1 : 0;
+                            List<MailWithStatus> rawUnused = plugin.getMailDatabase().getInBoxUnused(targetKey, fetchLimit);
+                            if (rawUnused.isEmpty()) {
+                                plugin.getScheduler().runAtEntity(player, p -> loading = false);
                                 return;
                             }
-                            // 切回玩家实体线程精确校验背包空间并逐封原子领取，避免背包满导致附件丢失及 Folia 跨线程异常
+                            boolean hasMoreBatch = batchLimit > 0 && rawUnused.size() > batchLimit;
+                            List<MailWithStatus> batch = hasMoreBatch
+                                    ? new ArrayList<>(rawUnused.subList(0, batchLimit))
+                                    : rawUnused;
+
+                            // 第一步：在玩家实体线程按 36 格背包快照精确预筛可装下的邮件，避免先占位再大量回滚
                             plugin.getScheduler().runAtEntity(player, p -> {
                                 if (!p.isOnline()) {
                                     loading = false;
                                     return;
                                 }
-                                List<String> dismiss = new ArrayList<>();
-                                int claimedCount = 0;
-                                int skippedCount = 0;
-                                for (MailWithStatus mail : unused) {
+                                InventorySpaceUtil.InventorySnapshot simulator = InventorySpaceUtil.snapshot(p.getInventory());
+                                List<String> outdatedUuids = new ArrayList<>();
+                                Map<String, MailWithStatus> candidateMap = new LinkedHashMap<>();
+                                int preSkipped = 0;
+                                for (MailWithStatus mail : batch) {
                                     if (mail.used) continue;
                                     if (mail.isOutdated()) {
-                                        mail.used = true;
-                                        dismiss.add(mail.uuid);
-                                        t(p, plugin.prefix() + Messages.InBox.attachments_outdated.str());
+                                        outdatedUuids.add(mail.uuid);
                                         continue;
                                     }
                                     List<ItemStack> itemAttachments = InventorySpaceUtil.extractItemAttachments(mail.attachments, true);
-                                    if (!InventorySpaceUtil.canFit(p.getInventory(), itemAttachments)) {
-                                        skippedCount++;
-                                        continue;
-                                    }
-                                    mail.used = true;
-                                    dismiss.add(mail.uuid);
-                                    useAttachments(mail);
-                                    claimedCount++;
-                                }
-                                if (skippedCount > 0) {
-                                    if (claimedCount == 0) {
-                                        t(p, plugin.prefix() + Messages.InBox.inventory_full_all.str(
-                                                Pair.of("%skipped%", skippedCount)
-                                        ));
+                                    if (simulator.tryAddAll(itemAttachments)) {
+                                        candidateMap.put(mail.uuid, mail);
                                     } else {
-                                        t(p, plugin.prefix() + Messages.InBox.inventory_full_partial.str(
-                                                Pair.of("%claimed%", claimedCount),
-                                                Pair.of("%skipped%", skippedCount)
-                                        ));
+                                        preSkipped++;
                                     }
                                 }
-                                if (dismiss.isEmpty()) {
+                                if (outdatedUuids.isEmpty() && candidateMap.isEmpty()) {
+                                    if (preSkipped > 0) {
+                                        t(p, plugin.prefix() + Messages.InBox.inventory_full_all.str(
+                                                Pair.of("%skipped%", preSkipped)
+                                        ));
+                                    }
                                     loading = false;
                                     return;
                                 }
-                                refreshPlaceholdersCacheAfterClose = true;
+
+                                final int skippedBeforeClaim = preSkipped;
+                                // 第二步：在异步线程通过数据库原子占位 (WHERE used = 0)，彻底杜绝跨服/并发重复领取
                                 plugin.getScheduler().runTaskAsync(() -> {
-                                    plugin.getMailDatabase().markUsed(dismiss, targetKey);
-                                    refreshInboxImpl(null);
+                                    if (!outdatedUuids.isEmpty()) {
+                                        plugin.getMailDatabase().markUsed(outdatedUuids, targetKey);
+                                    }
+                                    List<String> claimedUuids = candidateMap.isEmpty()
+                                            ? Collections.emptyList()
+                                            : plugin.getMailDatabase().tryClaimMails(new ArrayList<>(candidateMap.keySet()), targetKey);
+                                    if (!claimedUuids.isEmpty() && !player.isOnline()) {
+                                        plugin.getMailDatabase().rollbackClaimedMails(claimedUuids, targetKey);
+                                        return;
+                                    }
+                                    Runnable rollbackAllOnRetired = claimedUuids.isEmpty()
+                                            ? null
+                                            : () -> plugin.getScheduler().runTaskAsync(() ->
+                                            plugin.getMailDatabase().rollbackClaimedMails(claimedUuids, targetKey)
+                                    );
+                                    // 第三步：切回实体线程二次确认背包空间并实际发放；若玩家于调度间隙离线则自动回滚占位
+                                    plugin.getScheduler().runAtEntityWithFallback(player, p2 -> {
+                                        if (!p2.isOnline()) {
+                                            if (rollbackAllOnRetired != null) rollbackAllOnRetired.run();
+                                            return;
+                                        }
+                                        boolean summarize = summaryThreshold > 0 && claimedUuids.size() >= summaryThreshold;
+                                        List<String> runtimeRollback = new ArrayList<>();
+                                        int claimedCount = 0;
+                                        int totalSkipped = skippedBeforeClaim;
+                                        for (String uuid : claimedUuids) {
+                                            MailWithStatus mail = candidateMap.get(uuid);
+                                            if (mail == null) continue;
+                                            List<ItemStack> itemAttachments = InventorySpaceUtil.extractItemAttachments(mail.attachments, true);
+                                            if (!InventorySpaceUtil.canFit(p2.getInventory(), itemAttachments)) {
+                                                runtimeRollback.add(uuid);
+                                                totalSkipped++;
+                                                continue;
+                                            }
+                                            mail.used = true;
+                                            mail.read = true;
+                                            useAttachments(mail, !summarize, !summarize);
+                                            claimedCount++;
+                                        }
+                                        if (!outdatedUuids.isEmpty()) {
+                                            t(p2, plugin.prefix() + Messages.InBox.attachments_outdated.str());
+                                        }
+                                        if (claimedCount > 0 && summarize) {
+                                            info("玩家 " + target + " 一键领取了 " + claimedCount + " 封邮件的附件");
+                                            sendInBoxMessageIfNotEmpty(p2, Messages.InBox.claim_all_summary.str(
+                                                    Pair.of("%claimed%", claimedCount)
+                                            ));
+                                        }
+                                        if (totalSkipped > 0) {
+                                            if (claimedCount == 0) {
+                                                t(p2, plugin.prefix() + Messages.InBox.inventory_full_all.str(
+                                                        Pair.of("%skipped%", totalSkipped)
+                                                ));
+                                            } else {
+                                                t(p2, plugin.prefix() + Messages.InBox.inventory_full_partial.str(
+                                                        Pair.of("%claimed%", claimedCount),
+                                                        Pair.of("%skipped%", totalSkipped)
+                                                ));
+                                            }
+                                        } else if (hasMoreBatch && claimedCount > 0) {
+                                            sendInBoxMessageIfNotEmpty(p2, Messages.InBox.claim_all_more.str(
+                                                    Pair.of("%claimed%", claimedCount)
+                                            ));
+                                        }
+                                        if (claimedCount > 0 || !outdatedUuids.isEmpty()) {
+                                            refreshPlaceholdersCacheAfterClose = true;
+                                        }
+                                        plugin.getScheduler().runTaskAsync(() -> {
+                                            if (!runtimeRollback.isEmpty()) {
+                                                plugin.getMailDatabase().rollbackClaimedMails(runtimeRollback, targetKey);
+                                            }
+                                            refreshInboxImpl(null);
+                                        });
+                                    }, rollbackAllOnRetired);
                                 });
                             });
                         });
@@ -441,19 +519,11 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                     }
                     if (click.isLeftClick()) {
                         loading = true;
-                        if (!mail.read) { // 只要是左键，无论何种方式，都标为已读
-                            mail.read = true;
-                            refreshPlaceholdersCacheAfterClose = true;
-                            if (created != null) {
-                                applyIcon(this, created::setItem, player, slot);
-                            }
-                            // 不需要等待标记已读完成，直接异步调用即可
-                            plugin.getScheduler().runTaskAsync(() -> plugin.getMailDatabase().markRead(mail.uuid, targetKey));
-                        }
                         if (click.isShiftClick() && !mail.attachments.isEmpty() && !mail.used) {
-                            // Shift+左键 领取附件（先在玩家实体线程校验背包空间，放不下则拒绝领取并保留附件）
+                            // Shift+左键 领取附件：先预检背包空间 -> 异步数据库原子占位 -> 实体线程二次校验发放
                             if (mail.isOutdated()) {
                                 mail.used = true;
+                                mail.read = true;
                                 refreshPlaceholdersCacheAfterClose = true;
                                 t(player, plugin.prefix() + Messages.InBox.attachments_outdated.str());
                                 plugin.getScheduler().runTaskAsync(() -> {
@@ -471,14 +541,57 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                                 loading = false;
                                 return;
                             }
-                            mail.used = true;
-                            refreshPlaceholdersCacheAfterClose = true;
-                            useAttachments(mail);
                             plugin.getScheduler().runTaskAsync(() -> {
-                                plugin.getMailDatabase().markUsed(Lists.newArrayList(mail.uuid), targetKey);
-                                refreshInboxImpl(null);
+                                List<String> claimed = plugin.getMailDatabase().tryClaimMails(Collections.singletonList(mail.uuid), targetKey);
+                                if (claimed.isEmpty()) {
+                                    plugin.getScheduler().runAtEntity(player, p -> {
+                                        if (p.isOnline()) {
+                                            sendInBoxMessageIfNotEmpty(p, Messages.InBox.already_claimed.str());
+                                        }
+                                        refreshInboxAsync();
+                                    });
+                                    return;
+                                }
+                                if (!player.isOnline()) {
+                                    plugin.getMailDatabase().rollbackClaimedMails(claimed, targetKey);
+                                    return;
+                                }
+                                Runnable rollbackOnRetired = () -> plugin.getScheduler().runTaskAsync(() ->
+                                        plugin.getMailDatabase().rollbackClaimedMails(claimed, targetKey)
+                                );
+                                plugin.getScheduler().runAtEntityWithFallback(player, p -> {
+                                    if (!p.isOnline()) {
+                                        rollbackOnRetired.run();
+                                        return;
+                                    }
+                                    if (!InventorySpaceUtil.canFit(p.getInventory(), itemAttachments)) {
+                                        int need = Math.max(1, InventorySpaceUtil.countMissingSlots(p.getInventory(), itemAttachments));
+                                        t(p, plugin.prefix() + Messages.InBox.inventory_full.str(
+                                                Pair.of("%need%", need)
+                                        ));
+                                        plugin.getScheduler().runTaskAsync(() -> {
+                                            plugin.getMailDatabase().rollbackClaimedMails(claimed, targetKey);
+                                            refreshInboxImpl(null);
+                                        });
+                                        return;
+                                    }
+                                    mail.used = true;
+                                    mail.read = true;
+                                    refreshPlaceholdersCacheAfterClose = true;
+                                    useAttachments(mail, true, true);
+                                    refreshInboxAsync();
+                                }, rollbackOnRetired);
                             });
                             return;
+                        }
+                        if (!mail.read) { // 只要是左键，无论何种方式，都标为已读
+                            mail.read = true;
+                            refreshPlaceholdersCacheAfterClose = true;
+                            if (created != null) {
+                                applyIcon(this, created::setItem, player, slot);
+                            }
+                            // 不需要等待标记已读完成，直接异步调用即可
+                            plugin.getScheduler().runTaskAsync(() -> plugin.getMailDatabase().markRead(mail.uuid, targetKey));
                         }
                         // 左键 查看正文
                         plugin.getBookImpl().openBook(player, mail);
@@ -530,17 +643,26 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
             }
         }
 
-        private void useAttachments(Mail mail) {
+        private void sendInBoxMessageIfNotEmpty(Player p, String msg) {
+            if (p == null || !p.isOnline() || msg == null || msg.isEmpty()) return;
+            t(p, plugin.prefix() + msg);
+        }
+
+        private void useAttachments(Mail mail, boolean notifyClaimed, boolean logIndividual) {
             try {
                 for (IAttachment attachment : mail.attachments) {
                     if (attachment.isLegal()) {
                         attachment.use(player);
-                        attachment.onClaimed(mail, player);
+                        if (notifyClaimed) {
+                            attachment.onClaimed(mail, player);
+                        }
                     } else {
                         IAttachment.Internal.useIllegalDeny(player);
                     }
                 }
-                info("玩家 " + target + " 领取了 " + Util.getPlayerName(mail.sender) + " 的邮件 " + mail.title + " (" + mail.uuid + ") 的附件");
+                if (logIndividual) {
+                    info("玩家 " + target + " 领取了 " + Util.getPlayerName(mail.sender) + " 的邮件 " + mail.title + " (" + mail.uuid + ") 的附件");
+                }
             } catch (Throwable t) {
                 warn("玩家 " + target + " 领取 " + Util.getPlayerName(mail.sender) + " 的邮件 " + mail.title + " (" + mail.uuid + ") 的附件时出现一个错误", t);
                 t(player, plugin.prefix() +  Messages.InBox.attachments_fail.str());
