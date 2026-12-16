@@ -66,6 +66,9 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
     public String iconTitlePromptTips;
     public String iconTitlePromptCancel;
 
+    public boolean allowPlayerSend = true;
+    public boolean blockDraftWhenSendDisabled = true;
+    public String playerSendBypassPermission = PERM_ADMIN;
     public boolean canSendToYourself;
 
     private final Map<String, Double> priceMap = new HashMap<>();
@@ -78,6 +81,10 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
     @Override
     public void reloadConfig(MemoryConfiguration cfg) {
         super.reloadConfig(cfg);
+        allowPlayerSend = cfg.getBoolean("allow-player-send", true);
+        blockDraftWhenSendDisabled = cfg.getBoolean("block-draft-when-send-disabled", true);
+        String rawBypass = cfg.getString("player-send-bypass-permission", PERM_ADMIN);
+        playerSendBypassPermission = rawBypass == null ? "" : rawBypass.trim();
         canSendToYourself = cfg.getBoolean("can-send-to-yourself", false);
         priceMap.clear();
         ConfigurationSection section = cfg.getConfigurationSection("price");
@@ -97,6 +104,16 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
             int hours = section.getInt(key);
             outdateDraftHoursMap.put(key, hours);
         }
+    }
+
+    public boolean canPlayerSend(Permissible permissible) {
+        if (allowPlayerSend) return true;
+        return !playerSendBypassPermission.isEmpty() && permissible.hasPermission(playerSendBypassPermission);
+    }
+
+    public boolean canPlayerOpenDraft(Permissible permissible) {
+        if (canPlayerSend(permissible)) return true;
+        return !blockDraftWhenSendDisabled;
     }
 
     public double getPrice(Permissible permissible) {
@@ -419,6 +436,10 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
         }
 
         private void openInternal(boolean allowRetryOnConflict) {
+            if (!canPlayerOpenDraft(player)) {
+                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.send_disabled.str());
+                return;
+            }
             if (busy) return;
             busy = true;
             DraftManager.inst().loadDraftAsync(player, (loaded, error) -> {
@@ -675,6 +696,10 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                 }
                 case "发": {
                     if (click.isLeftClick() && !click.isShiftClick()) {
+                        if (!canPlayerSend(player)) {
+                            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.send_disabled.str());
+                            return;
+                        }
                         double price = getPrice(player);
                         if (!plugin.economy().has(player, price)) {
                             t(player, plugin.prefix() + Messages.Draft.no_money.str().replace("%price%", String.format(Messages.Draft.money_format.str(), price)));
@@ -707,6 +732,10 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                             }
                             if (receivers.isEmpty()) {
                                 t(player, plugin.prefix() + Messages.Draft.no_receivers.str());
+                                return;
+                            }
+                            if (!canPlayerSend(player)) {
+                                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.send_disabled.str());
                                 return;
                             }
                             if (!plugin.economy().has(player, price)) {

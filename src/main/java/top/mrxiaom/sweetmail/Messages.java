@@ -138,6 +138,7 @@ public enum Messages implements IHolderAccessor {
         attachments__use_illegal_deny("&b附件 &e%name% &b的数据不合规，无法领取，请联系管理员。"),
         send_with_adv_receivers("&a正在发送邮件… &f发送所需时间可能会比较长，请耐心等待，这由服务器的玩家总数决定。"),
         sent("&a邮件发送成功"),
+        send_disabled("&e当前服务器已关闭玩家发送邮件功能"),
         sync_conflict("&c你的草稿已在其他服务器被修改，本次操作已取消并重新同步最新草稿，请重新确认。"),
         database_error("&c草稿数据同步失败，请稍后重试或联系管理员。"),
         syncing("&e草稿正在同步中，请稍候再操作。"),

@@ -377,6 +377,10 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
                 if (!player.hasPermission(PERM_DRAFT)) {
                     return false;
                 }
+                if (!MenuDraftConfig.inst().canPlayerOpenDraft(player)) {
+                    DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.send_disabled.str());
+                    return true;
+                }
                 if (plugin.getGuiManager().getOpeningGui(player) != null) {
                     return true;
                 }
@@ -548,7 +552,11 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
             return args.length > 1 || args[0].length() < 3 ? emptyList : Util.getOfflinePlayers(args[0]);
         }
         if (args.length == 1) {
-            return startsWith(admin ? listAdminArg0 : listArg0, args[0]);
+            List<String> candidates = new ArrayList<>(admin ? listAdminArg0 : listArg0);
+            if (!MenuDraftConfig.inst().canPlayerOpenDraft(sender)) {
+                candidates.remove("draft");
+            }
+            return startsWith(candidates, args[0]);
         }
         if (args.length == 2) {
             if (admin) {

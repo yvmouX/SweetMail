@@ -1,6 +1,17 @@
 # 高级设置的泛匹配中，不接收邮件的玩家名
 blacklist-players: []
 
+# 是否允许玩家发送邮件（支持 /mail reload 热重载）
+# 设为 false 时，普通玩家无法发送邮件（管理员/控制台/插件接口发送系统邮件不受影响）
+allow-player-send: true
+
+# 当 allow-player-send 为 false 时，是否同时禁止普通玩家打开草稿编辑器 (/mail draft)
+# 设为 false 时，玩家仍可打开草稿取出此前暂存的附件，但无法点击发送
+block-draft-when-send-disabled: true
+
+# 允许绕过 allow-player-send 限制的权限节点（留空 '' 表示所有人都受该开关限制）
+player-send-bypass-permission: 'sweetmail.admin'
+
 # 是否能向自己发送邮件
 can-send-to-yourself: false
 
