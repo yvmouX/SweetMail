@@ -18,6 +18,14 @@ online-mode: auto
 # 设置使用 send 命令发送邮件给【距离现在，最久在多长时间内，上过线的玩家】的时间阈值
 all-offline-players-default-timespan: 90d
 
+# 玩家无参数直接输入 /mail（或 /sm、/sweetmail）时的默认动作（支持 /mail reload 热重载）
+# inbox-unread - 打开未读收件箱（等价 /mail inbox unread）
+# inbox-all    - 打开全部收件箱（等价 /mail inbox all）
+# outbox       - 打开发件箱（等价 /mail outbox）
+# draft        - 打开草稿编辑器（等价 /mail draft）
+# help         - 显示命令帮助（无权限或控制台自动回退显示帮助；玩家亦可通过 /mail help 查看帮助）
+default-command-action: 'inbox-unread'
+
 # BungeeCord 广播设置
 bungeecord:
   # 是否启用 BungeeCord 跨服通知新邮件 发送与接收

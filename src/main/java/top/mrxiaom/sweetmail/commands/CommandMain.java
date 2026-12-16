@@ -45,6 +45,7 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
     public static final String PERM_BOX = "sweetmail.box";
     public static final String PERM_BOX_OTHER = "sweetmail.box.other";
     private String defaultTimeSpan;
+    private String defaultCommandAction;
     public CommandMain(SweetMail plugin) {
         super(plugin);
         registerCommand("sweetmail", this);
@@ -57,11 +58,31 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
         if (parseFromTimeSpan(defaultTimeSpan) == null) {
             warn("[config.yml] 配置中的 all-offline-players-default-timespan 无法解析");
         }
+        String rawAction = config.getString("default-command-action", "inbox-unread");
+        defaultCommandAction = rawAction == null ? "help" : rawAction.trim().toLowerCase(Locale.ROOT);
+        if (!defaultCommandAction.equals("inbox-unread")
+                && !defaultCommandAction.equals("inbox-all")
+                && !defaultCommandAction.equals("outbox")
+                && !defaultCommandAction.equals("draft")
+                && !defaultCommandAction.equals("help")) {
+            warn("[config.yml] 配置中的 default-command-action 无效: " + rawAction + "，将回退为 help");
+            defaultCommandAction = "help";
+        }
     }
 
     @Override
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
         boolean admin = sender.hasPermission(PERM_ADMIN);
+        if (args.length == 0) {
+            if (sender instanceof Player && tryExecuteDefaultAction((Player) sender)) {
+                return true;
+            }
+            Messages.help__player.tm(sender);
+            if (admin) {
+                Messages.help__admin.tm(sender);
+            }
+            return true;
+        }
         if (args.length > 0) {
             if (sender instanceof Player) {
                 Player player = (Player) sender;
@@ -70,6 +91,13 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
                     ChatPrompter.submit(player, content);
                     return true;
                 }
+            }
+            if ("help".equalsIgnoreCase(args[0])) {
+                Messages.help__player.tm(sender);
+                if (admin) {
+                    Messages.help__admin.tm(sender);
+                }
+                return true;
             }
             if ("admin".equalsIgnoreCase(args[0]) && admin) {
                 if (args.length > 3 && "inbox".equalsIgnoreCase(args[1])) {
@@ -308,6 +336,53 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
         return true;
     }
 
+    private boolean tryExecuteDefaultAction(Player player) {
+        if (defaultCommandAction == null || defaultCommandAction.equals("help")) {
+            return false;
+        }
+        switch (defaultCommandAction) {
+            case "inbox-unread":
+            case "inbox-all": {
+                if (!player.hasPermission(PERM_BOX)) {
+                    return false;
+                }
+                if (plugin.getGuiManager().getOpeningGui(player) != null) {
+                    return true;
+                }
+                MenuInBoxConfig.inst()
+                        .new Gui(plugin, player, player.getName(), defaultCommandAction.equals("inbox-unread"))
+                        .open();
+                return true;
+            }
+            case "outbox": {
+                if (!player.hasPermission(PERM_BOX)) {
+                    return false;
+                }
+                if (plugin.getGuiManager().getOpeningGui(player) != null) {
+                    return true;
+                }
+                MenuOutBoxConfig.inst()
+                        .new Gui(plugin, player, player.getName())
+                        .open();
+                return true;
+            }
+            case "draft": {
+                if (!player.hasPermission(PERM_DRAFT)) {
+                    return false;
+                }
+                if (plugin.getGuiManager().getOpeningGui(player) != null) {
+                    return true;
+                }
+                MenuDraftConfig.inst()
+                        .new Gui(plugin, player)
+                        .open();
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
     @SuppressWarnings({"deprecation"})
     public List<OfflinePlayer> getPlayers(CommandSender sender, String str) {
         List<OfflinePlayer> list = new ArrayList<>();
@@ -451,8 +526,8 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
     }
 
     private static final List<String> emptyList = Collections.emptyList();
-    private static final List<String> listArg0 = Lists.newArrayList("draft", "inbox", "outbox");
-    private static final List<String> listAdminArg0 = Lists.newArrayList("draft", "inbox", "outbox", "admin", "save", "send", "players", "reload");
+    private static final List<String> listArg0 = Lists.newArrayList("draft", "inbox", "outbox", "help");
+    private static final List<String> listAdminArg0 = Lists.newArrayList("draft", "inbox", "outbox", "help", "admin", "save", "send", "players", "reload");
     private static final List<String> listArg1Admin = Lists.newArrayList("inbox", "outbox", "timed", "cancel", "check");
     private static final List<String> listArgInBox = Lists.newArrayList("all", "unread");
     private static final List<String> listArgPlayers = Lists.newArrayList("@all", "@all[ts=]", "@all[from=,to=]", "@self", "@me", "@online", "@online[bc]");
