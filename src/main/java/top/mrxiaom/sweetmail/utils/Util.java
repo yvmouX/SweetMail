@@ -19,8 +19,10 @@ import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BookMeta;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -174,13 +176,52 @@ public class Util {
     }
 
     public static void openBook(Player player, Book book) {
-        SweetMail.getInstance().getScheduler().closeInventory(player);
-        adventure(player).openBook(book);
+        scheduleBookOpen(player, p -> openBookDirect(p, book));
+    }
+
+    public static void openBookLegacy(Player player, Book book) {
+        scheduleBookOpen(player, p -> openBookLegacyDirect(p, book));
+    }
+
+    /**
+     * Folia/Paper 安全开书调度：
+     * 必须在玩家实体线程先同步关闭当前容器界面，再延迟 1 tick 打开书本，
+     * 避免 Folia 下 {@code closeInventory} 被延后到下一 tick 把刚刚打开的书本瞬间关掉，
+     * 也避免在 {@code InventoryClickEvent} 内直接关背包引起的状态不同步。
+     */
+    private static void scheduleBookOpen(Player player, Consumer<Player> openAction) {
+        SweetMail.getInstance().getScheduler().runAtEntity(player, p -> {
+            if (!p.isOnline()) return;
+            if (isCustomInventoryOpen(p)) {
+                p.closeInventory();
+                SweetMail.getInstance().getScheduler().runAtEntityLater(p, p2 -> {
+                    if (p2.isOnline()) {
+                        openAction.accept(p2);
+                    }
+                }, 1L);
+            } else {
+                openAction.accept(p);
+            }
+        });
+    }
+
+    private static boolean isCustomInventoryOpen(Player player) {
+        InventoryView view = player.getOpenInventory();
+        if (view == null) return false;
+        InventoryType type = view.getTopInventory().getType();
+        return type != InventoryType.CRAFTING && type != InventoryType.CREATIVE;
+    }
+
+    private static void openBookDirect(Player player, Book book) {
+        if (player instanceof Audience) {
+            ((Audience) player).openBook(book);
+        } else {
+            openBookLegacyDirect(player, book);
+        }
     }
 
     @SuppressWarnings({"deprecation", "ConstantValue"})
-    public static void openBookLegacy(Player player, Book book) {
-        SweetMail.getInstance().getScheduler().closeInventory(player);
+    private static void openBookLegacyDirect(Player player, Book book) {
         ItemStack bookItem = new ItemStack(Material.WRITTEN_BOOK);
         ItemMeta m = bookItem.getItemMeta();
         if (m instanceof BookMeta) {

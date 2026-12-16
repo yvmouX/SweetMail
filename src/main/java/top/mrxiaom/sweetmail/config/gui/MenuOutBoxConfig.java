@@ -227,11 +227,11 @@ public class MenuOutBoxConfig extends AbstractMenuConfig<MenuOutBoxConfig.Gui> {
                 outBox = targetKey != null
                         ? plugin.getMailDatabase().getOutBox(targetKey, page, getSlotsCount())
                         : new ListX<>(-1);
-                plugin.getScheduler().runTask(() -> {
-                    if (created != null) {
+                plugin.getScheduler().runAtEntity(player, p -> {
+                    if (created != null && p.isOnline()) {
                         created.clear();
-                        applyIcons(this, created, player);
-                        Util.updateInventory(player);
+                        applyIcons(this, created, p);
+                        Util.updateInventory(p);
                     }
                     loading = false;
                     if (post != null) {

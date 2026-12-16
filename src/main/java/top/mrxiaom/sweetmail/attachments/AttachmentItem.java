@@ -53,23 +53,27 @@ public class AttachmentItem implements IAttachment {
         return new AttachmentItem(item);
     }
 
+    public ItemStack getItem() {
+        return item.clone();
+    }
+
     @Override
     public void use(Player player) {
         ItemStack itemToAdd = item.clone();
         Collection<ItemStack> last = player.getInventory().addItem(itemToAdd).values();
         if (last.isEmpty()) return;
 
-        World world = player.getWorld();
-        Location location = player.getLocation();
-        Location loc = new Location(world, location.getBlockX() + 0.5, location.getY() + 1.0, location.getBlockZ() + 0.5);
-        SweetMail.getInstance().getScheduler().runAtLocation(loc, () -> {
+        SweetMail.getInstance().getScheduler().runAtEntity(player, p -> {
+            if (!p.isOnline()) return;
+            World world = p.getWorld();
+            Location dropLoc = p.getLocation();
             for (ItemStack i : last) {
                 if (i == null || i.getType().equals(Material.AIR) || i.getAmount() <= 0) {
                     continue;
                 }
-                Item item = world.dropItem(location, i);
+                Item dropped = world.dropItem(dropLoc, i);
                 if (hasSetOwnerMethod) {
-                    item.setOwner(player.getUniqueId());
+                    dropped.setOwner(p.getUniqueId());
                 }
             }
         });

@@ -538,14 +538,25 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                 }
                 case "重": {
                     if (click.isLeftClick() && !click.isShiftClick()) {
+                        List<IAttachment> giveBack = new ArrayList<>();
+                        for (IAttachment attachment : draft.attachments) {
+                            if (attachment.isLegal() && attachment.canGiveBack(player)) {
+                                giveBack.add(attachment);
+                            }
+                        }
+                        List<ItemStack> itemAttachments = InventorySpaceUtil.extractItemAttachments(giveBack, false);
+                        if (!InventorySpaceUtil.canFit(player.getInventory(), itemAttachments)) {
+                            int need = Math.max(1, InventorySpaceUtil.countMissingSlots(player.getInventory(), itemAttachments));
+                            t(player, plugin.prefix() + Messages.InBox.inventory_full.str(
+                                    Pair.of("%need%", need)
+                            ));
+                            return;
+                        }
                         info("玩家 " + player.getName() + " 手动重置了草稿");
-                        List<IAttachment> old = draft.attachments;
                         draft.reset();
                         draft.save();
-                        for (IAttachment attachment : old) {
-                            if (attachment.isLegal() && attachment.canGiveBack(player)) {
-                                attachment.use(player);
-                            }
+                        for (IAttachment attachment : giveBack) {
+                            attachment.use(player);
                         }
                         reopen.run();
                     }
@@ -601,19 +612,31 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                         int i = getKeyIndex(c, slot);
                         if (i < draft.attachments.size()) {
                             if (!hasCursorItem) {
+                                boolean shouldGiveBack = !player.hasPermission(PERM_ADMIN) || !click.isShiftClick();
+                                IAttachment preview = draft.attachments.get(i);
+                                if (shouldGiveBack && preview != null && preview.isLegal() && preview.canGiveBack(player)) {
+                                    List<ItemStack> itemAttachments = InventorySpaceUtil.extractItemAttachments(
+                                            Collections.singletonList(preview), false
+                                    );
+                                    if (!InventorySpaceUtil.canFit(player.getInventory(), itemAttachments)) {
+                                        int need = Math.max(1, InventorySpaceUtil.countMissingSlots(player.getInventory(), itemAttachments));
+                                        t(player, plugin.prefix() + Messages.InBox.inventory_full.str(
+                                                Pair.of("%need%", need)
+                                        ));
+                                        return;
+                                    }
+                                }
                                 IAttachment attachment = draft.attachments.remove(i);
                                 draft.save();
                                 updateAttachmentSlots(view);
-                                if (!player.hasPermission(PERM_ADMIN) || !click.isShiftClick()) {
-                                    if (attachment != null) plugin.getScheduler().runTask(() -> {
-                                        if (attachment.isLegal()) {
-                                            if (attachment.canGiveBack(player)) {
-                                                attachment.use(player);
-                                            }
-                                        } else {
-                                            IAttachment.Internal.useIllegalDeny(player);
+                                if (shouldGiveBack && attachment != null) {
+                                    if (attachment.isLegal()) {
+                                        if (attachment.canGiveBack(player)) {
+                                            attachment.use(player);
                                         }
-                                    });
+                                    } else {
+                                        IAttachment.Internal.useIllegalDeny(player);
+                                    }
                                 }
                             }
                         } else if (!click.isShiftClick() && player.hasPermission(AttachmentItem.PERM)) {

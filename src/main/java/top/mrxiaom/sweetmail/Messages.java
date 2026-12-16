@@ -159,6 +159,9 @@ public enum Messages implements IHolderAccessor {
     public enum InBox implements IHolderAccessor {
         attachments_outdated("&e该邮件的附件已过期，无法领取"),
         attachments_fail("&e有附件领取失败! 请联系管理员查看后台了解详细"),
+        inventory_full("&e背包空间不足，请至少腾出 &f%need% &e格空位后再操作"),
+        inventory_full_all("&e背包空间不足，无法领取附件 &7(剩余 &f%skipped% &7封邮件待领取)"),
+        inventory_full_partial("&a已领取 &f%claimed% &a封邮件的附件，因背包空间不足仍有 &e%skipped% &a封未领取"),
         read_all("&a所有未读邮件已标为已读"),
         ;
 

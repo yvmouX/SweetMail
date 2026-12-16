@@ -25,6 +25,7 @@ import top.mrxiaom.sweetmail.database.entry.MailWithStatus;
 import top.mrxiaom.sweetmail.depend.PAPI;
 import top.mrxiaom.sweetmail.func.AbstractPluginHolder;
 import top.mrxiaom.sweetmail.gui.IGui;
+import top.mrxiaom.sweetmail.utils.InventorySpaceUtil;
 import top.mrxiaom.sweetmail.utils.ItemStackUtil;
 import top.mrxiaom.sweetmail.utils.ListX;
 import top.mrxiaom.sweetmail.utils.Pair;
@@ -256,11 +257,11 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
             inBox = targetKey != null
                     ? plugin.getMailDatabase().getInBox(unread, targetKey, page, getSlotsCount())
                     : new ListX<>(-1);
-            plugin.getScheduler().runTask(() -> {
-                if (created != null) {
+            plugin.getScheduler().runAtEntity(player, p -> {
+                if (created != null && p.isOnline()) {
                     created.clear();
-                    applyIcons(this, created, player);
-                    Util.updateInventory(player);
+                    applyIcons(this, created, p);
+                    Util.updateInventory(p);
                 }
                 loading = false;
                 if (post != null) {
@@ -359,10 +360,9 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                 case "领": {
                     if (!click.isShiftClick() && click.isLeftClick()) {
                         if (!player.getName().equals(target)) return; // 不可代领
-                        if (inBox.isEmpty() || inBox.get(0).used) return;
+                        if (inBox.isEmpty()) return;
                         loading = true;
                         plugin.getScheduler().runTaskAsync(() -> {
-                            // 需要等待“读取所有未使用附件的邮件”、“附件已使用”标记完成，再刷新菜单，故将这些逻辑都放在一个 runAsync 内
                             String targetKey;
                             if (plugin.isOnlineMode()) {
                                 OfflinePlayer offline = Util.getOfflinePlayer(target).orElse(null);
@@ -375,19 +375,55 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                                 loading = false;
                                 return;
                             }
-                            List<String> dismiss = new ArrayList<>();
-                            for (MailWithStatus mail : unused) {
-                                if (mail.used) continue;
-                                mail.used = true;
-                                dismiss.add(mail.uuid);
-                                if (mail.isOutdated()) {
-                                    t(player, plugin.prefix() + Messages.InBox.attachments_outdated.str());
-                                    continue;
+                            // 切回玩家实体线程精确校验背包空间并逐封原子领取，避免背包满导致附件丢失及 Folia 跨线程异常
+                            plugin.getScheduler().runAtEntity(player, p -> {
+                                if (!p.isOnline()) {
+                                    loading = false;
+                                    return;
                                 }
-                                plugin.getScheduler().runTask(() -> useAttachments(mail));
-                            }
-                            plugin.getMailDatabase().markUsed(dismiss, targetKey);
-                            refreshInboxAsync();
+                                List<String> dismiss = new ArrayList<>();
+                                int claimedCount = 0;
+                                int skippedCount = 0;
+                                for (MailWithStatus mail : unused) {
+                                    if (mail.used) continue;
+                                    if (mail.isOutdated()) {
+                                        mail.used = true;
+                                        dismiss.add(mail.uuid);
+                                        t(p, plugin.prefix() + Messages.InBox.attachments_outdated.str());
+                                        continue;
+                                    }
+                                    List<ItemStack> itemAttachments = InventorySpaceUtil.extractItemAttachments(mail.attachments, true);
+                                    if (!InventorySpaceUtil.canFit(p.getInventory(), itemAttachments)) {
+                                        skippedCount++;
+                                        continue;
+                                    }
+                                    mail.used = true;
+                                    dismiss.add(mail.uuid);
+                                    useAttachments(mail);
+                                    claimedCount++;
+                                }
+                                if (skippedCount > 0) {
+                                    if (claimedCount == 0) {
+                                        t(p, plugin.prefix() + Messages.InBox.inventory_full_all.str(
+                                                Pair.of("%skipped%", skippedCount)
+                                        ));
+                                    } else {
+                                        t(p, plugin.prefix() + Messages.InBox.inventory_full_partial.str(
+                                                Pair.of("%claimed%", claimedCount),
+                                                Pair.of("%skipped%", skippedCount)
+                                        ));
+                                    }
+                                }
+                                if (dismiss.isEmpty()) {
+                                    loading = false;
+                                    return;
+                                }
+                                refreshPlaceholdersCacheAfterClose = true;
+                                plugin.getScheduler().runTaskAsync(() -> {
+                                    plugin.getMailDatabase().markUsed(dismiss, targetKey);
+                                    refreshInboxImpl(null);
+                                });
+                            });
                         });
                     }
                     return;
@@ -415,24 +451,32 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                             plugin.getScheduler().runTaskAsync(() -> plugin.getMailDatabase().markRead(mail.uuid, targetKey));
                         }
                         if (click.isShiftClick() && !mail.attachments.isEmpty() && !mail.used) {
-                            // Shift+左键 领取附件
-                            mail.used = true;
-                            plugin.getScheduler().runTaskAsync(() -> {
-                                // 需要等待“附件已使用”标记完成，再刷新菜单，故将这些逻辑都放在一个 runAsync 内
+                            // Shift+左键 领取附件（先在玩家实体线程校验背包空间，放不下则拒绝领取并保留附件）
+                            if (mail.isOutdated()) {
+                                mail.used = true;
                                 refreshPlaceholdersCacheAfterClose = true;
+                                t(player, plugin.prefix() + Messages.InBox.attachments_outdated.str());
+                                plugin.getScheduler().runTaskAsync(() -> {
+                                    plugin.getMailDatabase().markUsed(Lists.newArrayList(mail.uuid), targetKey);
+                                    refreshInboxImpl(null);
+                                });
+                                return;
+                            }
+                            List<ItemStack> itemAttachments = InventorySpaceUtil.extractItemAttachments(mail.attachments, true);
+                            if (!InventorySpaceUtil.canFit(player.getInventory(), itemAttachments)) {
+                                int need = Math.max(1, InventorySpaceUtil.countMissingSlots(player.getInventory(), itemAttachments));
+                                t(player, plugin.prefix() + Messages.InBox.inventory_full.str(
+                                        Pair.of("%need%", need)
+                                ));
+                                loading = false;
+                                return;
+                            }
+                            mail.used = true;
+                            refreshPlaceholdersCacheAfterClose = true;
+                            useAttachments(mail);
+                            plugin.getScheduler().runTaskAsync(() -> {
                                 plugin.getMailDatabase().markUsed(Lists.newArrayList(mail.uuid), targetKey);
-                                if (mail.isOutdated()) {
-                                    // 已过期 进行提示
-                                    t(player, plugin.prefix() + Messages.InBox.attachments_outdated.str());
-                                    loading = false;
-                                } else {
-                                    // 未过期 领取附件并刷新菜单
-                                    loading = true;
-                                    plugin.getScheduler().runTask(() -> {
-                                        useAttachments(mail);
-                                        refreshInboxAsync();
-                                    });
-                                }
+                                refreshInboxImpl(null);
                             });
                             return;
                         }
