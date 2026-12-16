@@ -1,5 +1,8 @@
 package top.mrxiaom.sweetmail.database;
 
+import org.jetbrains.annotations.NotNull;
+import top.mrxiaom.sweetmail.database.entry.DraftLoadResult;
+import top.mrxiaom.sweetmail.database.entry.DraftSaveResult;
 import top.mrxiaom.sweetmail.database.entry.Mail;
 import top.mrxiaom.sweetmail.database.entry.MailCountInfo;
 import top.mrxiaom.sweetmail.database.entry.MailWithStatus;
@@ -62,4 +65,23 @@ public interface IMailDatabase {
      * @param uuid 邮件 UUID
      */
     void deleteMail(String uuid);
+
+    /**
+     * 读取玩家草稿记录
+     * @param player 玩家标识
+     * @return 草稿读取结果
+     */
+    @NotNull
+    DraftLoadResult loadDraft(String player);
+
+    /**
+     * 保存玩家草稿记录（乐观锁版本号校验）
+     * @param player 玩家标识
+     * @param data 序列化草稿内容
+     * @param expectedVersion 期望版本号，小于 0 表示首次插入
+     * @param updatedAt 更新时间戳（毫秒）
+     * @return 保存结果
+     */
+    @NotNull
+    DraftSaveResult saveDraft(String player, String data, long expectedVersion, long updatedAt);
 }

@@ -2,8 +2,12 @@ package top.mrxiaom.sweetmail.database.impl;
 
 import org.bukkit.Bukkit;
 import org.bukkit.command.ConsoleCommandSender;
+import org.jetbrains.annotations.NotNull;
 import top.mrxiaom.sweetmail.SweetMail;
 import top.mrxiaom.sweetmail.database.IMailDatabaseReloadable;
+import top.mrxiaom.sweetmail.database.entry.DraftLoadResult;
+import top.mrxiaom.sweetmail.database.entry.DraftRecord;
+import top.mrxiaom.sweetmail.database.entry.DraftSaveResult;
 import top.mrxiaom.sweetmail.database.entry.Mail;
 import top.mrxiaom.sweetmail.database.entry.MailCountInfo;
 import top.mrxiaom.sweetmail.database.entry.MailWithStatus;
@@ -19,11 +23,12 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 
 import static top.mrxiaom.sweetmail.func.AbstractPluginHolder.t;
 
 public abstract class AbstractSQLDatabase implements IMailDatabaseReloadable {
-    protected String TABLE_BOX, TABLE_STATUS;
+    protected String TABLE_BOX, TABLE_STATUS, TABLE_DRAFT;
     protected final SweetMail plugin = SweetMail.getInstance();
 
     protected abstract Connection getConnection() throws SQLException;
@@ -54,12 +59,41 @@ public abstract class AbstractSQLDatabase implements IMailDatabaseReloadable {
                     ");")) {
                 ps.execute();
             }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "CREATE TABLE if NOT EXISTS `" + TABLE_DRAFT + "`(" +
+                            "`player` VARCHAR(64) PRIMARY KEY," +
+                            "`data` MEDIUMBLOB," +
+                            "`version` BIGINT NOT NULL DEFAULT 0," +
+                            "`updated_at` BIGINT NOT NULL DEFAULT 0" +
+                    ");")) {
+                ps.execute();
+            }
         } catch (SQLException e) {
             handleException(e);
         }
     }
 
     protected abstract String insertStatusSentence(boolean attachments);
+
+    protected abstract String insertDraftIgnoreSentence();
+
+    protected static String normalizeDraftKey(String player) {
+        return player.toLowerCase(Locale.ROOT);
+    }
+
+    protected static String readBlobUtf8(ResultSet result, String column) throws IOException, SQLException {
+        try (InputStream in = result.getBinaryStream(column)) {
+            if (in == null) return "";
+            try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[1024 * 10];
+                int len;
+                while ((len = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, len);
+                }
+                return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            }
+        }
+    }
 
     @Override
     public void sendMail(Mail mail) {
@@ -256,6 +290,68 @@ public abstract class AbstractSQLDatabase implements IMailDatabaseReloadable {
             }
         } catch (SQLException e) {
             handleException(e);
+        }
+    }
+
+    @Override
+    public @NotNull DraftLoadResult loadDraft(String player) {
+        if (player == null || player.isEmpty()) {
+            return DraftLoadResult.notFound();
+        }
+        String key = normalizeDraftKey(player);
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT `data`, `version`, `updated_at` FROM `" + TABLE_DRAFT + "` WHERE `player` = ?;"
+             )) {
+            ps.setString(1, key);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return DraftLoadResult.notFound();
+                }
+                String data = readBlobUtf8(rs, "data");
+                long version = rs.getLong("version");
+                long updatedAt = rs.getLong("updated_at");
+                return DraftLoadResult.found(new DraftRecord(key, data, version, updatedAt));
+            }
+        } catch (SQLException | IOException e) {
+            handleException(e);
+            return DraftLoadResult.error();
+        }
+    }
+
+    @Override
+    public @NotNull DraftSaveResult saveDraft(String player, String data, long expectedVersion, long updatedAt) {
+        if (player == null || player.isEmpty()) {
+            return DraftSaveResult.error();
+        }
+        String key = normalizeDraftKey(player);
+        byte[] bytes = (data == null ? "" : data).getBytes(StandardCharsets.UTF_8);
+        try (Connection conn = getConnection()) {
+            if (expectedVersion < 0L) {
+                try (PreparedStatement ps = conn.prepareStatement(insertDraftIgnoreSentence())) {
+                    ps.setString(1, key);
+                    ps.setBytes(2, bytes);
+                    ps.setLong(3, updatedAt);
+                    int affected = ps.executeUpdate();
+                    return affected > 0 ? DraftSaveResult.success(1L) : DraftSaveResult.conflict();
+                }
+            } else {
+                long nextVersion = expectedVersion + 1L;
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE `" + TABLE_DRAFT + "` SET `data` = ?, `version` = ?, `updated_at` = ? WHERE `player` = ? AND `version` = ?;"
+                )) {
+                    ps.setBytes(1, bytes);
+                    ps.setLong(2, nextVersion);
+                    ps.setLong(3, updatedAt);
+                    ps.setString(4, key);
+                    ps.setLong(5, expectedVersion);
+                    int affected = ps.executeUpdate();
+                    return affected > 0 ? DraftSaveResult.success(nextVersion) : DraftSaveResult.conflict();
+                }
+            }
+        } catch (SQLException e) {
+            handleException(e);
+            return DraftSaveResult.error();
         }
     }
 

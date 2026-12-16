@@ -3,6 +3,7 @@ package top.mrxiaom.sweetmail.func.data;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.MemoryConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
@@ -68,6 +69,10 @@ public class Draft {
      * 该草稿的上次编辑时间
      */
     public Long lastEditTime = null;
+    /**
+     * 数据库乐观锁版本号（小于 0 表示尚未写入数据库）
+     */
+    private volatile long dbVersion = -1L;
     public final DraftManager manager;
     public Draft(DraftManager manager, String sender) {
         this.manager = manager;
@@ -75,7 +80,18 @@ public class Draft {
         this.sender = sender;
     }
 
-    public void reset() {
+    public long getDbVersion() {
+        return dbVersion;
+    }
+
+    public void setDbVersion(long dbVersion) {
+        this.dbVersion = dbVersion;
+    }
+
+    /**
+     * 清空草稿字段但不触发持久化（保留当前乐观锁版本号）
+     */
+    public void clearFields() {
         receiver = "";
         iconKey = "default";
         title = MiniMessageConvert.legacyToMiniMessage(manager.defaultTitle());
@@ -86,6 +102,27 @@ public class Draft {
         advPlaceholders = false;
         outdateDays = 0;
         lastEditTime = null;
+    }
+
+    /**
+     * 从另一份草稿快照恢复数据字段（保留当前乐观锁版本号）
+     */
+    public void copyFrom(Draft other) {
+        if (other == null) return;
+        this.receiver = other.receiver;
+        this.iconKey = other.iconKey;
+        this.title = other.title;
+        this.content = new ArrayList<>(other.content);
+        this.attachments = new ArrayList<>(other.attachments);
+        this.advSenderDisplay = other.advSenderDisplay;
+        this.extensiveReceivers = other.extensiveReceivers;
+        this.advPlaceholders = other.advPlaceholders;
+        this.outdateDays = other.outdateDays;
+        this.lastEditTime = other.lastEditTime;
+    }
+
+    public void reset() {
+        clearFields();
         save();
     }
 
@@ -98,13 +135,16 @@ public class Draft {
         if (!attachments.isEmpty()) for (IAttachment attachment : attachments) {
             String serialize = attachment.serialize();
             IAttachment deserialize = IAttachment.deserialize(serialize);
-            draft.attachments.add(deserialize);
+            if (deserialize != null) {
+                draft.attachments.add(deserialize);
+            }
         }
         draft.advSenderDisplay = advSenderDisplay;
         draft.extensiveReceivers = extensiveReceivers;
         draft.advPlaceholders = advPlaceholders;
         draft.outdateDays = outdateDays;
         draft.lastEditTime = lastEditTime;
+        draft.dbVersion = dbVersion;
         return draft;
     }
 
@@ -136,12 +176,33 @@ public class Draft {
         return draft;
     }
 
-    public static Draft load(DraftManager manager, String player) {
-        File file = new File(manager.dataFolder, player + ".yml");
-        YamlConfiguration config = Config.load(file);
-        Draft draft = loadFromConfig(manager, config, player);
-        if (!file.exists()) draft.save();
+    public static Draft loadFromYamlString(DraftManager manager, String yaml, String sender, long dbVersion) {
+        YamlConfiguration config = new YamlConfiguration();
+        if (yaml != null && !yaml.isEmpty()) {
+            try {
+                config.loadFromString(yaml);
+            } catch (InvalidConfigurationException e) {
+                SweetMail.warn(e);
+            }
+        }
+        Draft draft = loadFromConfig(manager, config, sender);
+        draft.setDbVersion(dbVersion);
         return draft;
+    }
+
+    public static Draft loadFromFile(DraftManager manager, File file, String player) {
+        YamlConfiguration config = Config.load(file);
+        return loadFromConfig(manager, config, player);
+    }
+
+    public static Draft load(DraftManager manager, String player) {
+        return manager.loadDraftOrEmptySync(player);
+    }
+
+    public String serializeToYamlString() {
+        YamlConfiguration config = new YamlConfiguration();
+        saveToConfig(config);
+        return config.saveToString();
     }
 
     public void saveToConfig(ConfigurationSection config) {
@@ -166,7 +227,7 @@ public class Draft {
         if (lastEditTime != null) config.set("last-edit", lastEditTime);
     }
 
-    public void save() {
+    public void saveToFile() {
         YamlConfiguration config = new YamlConfiguration();
         saveToConfig(config);
         try {
@@ -175,6 +236,10 @@ public class Draft {
         } catch (Throwable t) {
             SweetMail.warn(t);
         }
+    }
+
+    public void save() {
+        manager.saveDraft(this);
     }
 
     public List<String> advReceivers() {

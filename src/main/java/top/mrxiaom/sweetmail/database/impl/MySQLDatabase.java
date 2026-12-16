@@ -96,6 +96,7 @@ public class MySQLDatabase extends AbstractSQLDatabase {
         String prefix = config.getString("database.table_prefix", "sweetmail_");
         TABLE_BOX = prefix + "box";
         TABLE_STATUS = prefix + "status";
+        TABLE_DRAFT = prefix + "draft";
         dataSource = new HikariDataSource(hikariConfig);
 
         createTables();
@@ -116,6 +117,11 @@ public class MySQLDatabase extends AbstractSQLDatabase {
     protected String insertStatusSentence(boolean attachments) {
         int used = attachments ? 0 : 1;
         return "INSERT INTO `" + TABLE_STATUS + "`(`uuid`,`receiver`,`read`,`used`) VALUES(?, ?, 0, " + used + ") on duplicate key update `read`=0, `used`=" + used + ";";
+    }
+
+    @Override
+    protected String insertDraftIgnoreSentence() {
+        return "INSERT IGNORE INTO `" + TABLE_DRAFT + "`(`player`,`data`,`version`,`updated_at`) VALUES(?, ?, 1, ?);";
     }
 
     @Override

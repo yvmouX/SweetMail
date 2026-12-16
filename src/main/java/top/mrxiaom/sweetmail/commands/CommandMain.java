@@ -228,9 +228,16 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
                         return t(sender, "&e请输入文件名 &7(不需要.yml)");
                     }
                     Player player = (Player) sender;
-                    Draft draft = DraftManager.inst().getDraft(player);
-                    Template.save(player, draft, args[1]);
-                    return t(player, "&a已执行邮件模板创建操作，详见服务器控制台");
+                    String templateName = args[1];
+                    DraftManager.inst().loadDraftAsync(player, (draft, error) -> {
+                        if (error || draft == null) {
+                            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                            return;
+                        }
+                        Template.save(player, draft, templateName);
+                        t(player, "&a已执行邮件模板创建操作，详见服务器控制台");
+                    });
+                    return true;
                 } else {
                     return t(sender, "&e只有玩家才能执行该命令");
                 }

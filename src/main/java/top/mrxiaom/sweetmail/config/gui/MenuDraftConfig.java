@@ -28,6 +28,7 @@ import top.mrxiaom.sweetmail.SweetMail;
 import top.mrxiaom.sweetmail.attachments.AttachmentItem;
 import top.mrxiaom.sweetmail.attachments.IAttachment;
 import top.mrxiaom.sweetmail.config.AbstractMenuConfig;
+import top.mrxiaom.sweetmail.database.entry.DraftSaveResult;
 import top.mrxiaom.sweetmail.database.entry.Mail;
 import top.mrxiaom.sweetmail.depend.PAPI;
 import top.mrxiaom.sweetmail.events.PlayerMailSentEvent;
@@ -205,13 +206,17 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
 
     @Override
     protected String getTitleText(Gui gui, Player target) {
-        return replace(PAPI.setPlaceholders(target, title), Pair.of("%title%", gui.getDraft().title));
+        Draft draft = gui.getDraft();
+        return replace(PAPI.setPlaceholders(target, title), Pair.of("%title%", draft == null ? "" : draft.title));
     }
 
     @Override
     protected ItemStack tryApplyMainIcon(Gui gui, String key, Player target, int iconIndex) {
         DraftManager manager = DraftManager.inst();
-        Draft draft = manager.getDraft(target);
+        Draft draft = gui.getDraft();
+        if (draft == null) {
+            draft = manager.getDraft(target);
+        }
         switch (key) {
             case "接": {
                 String receiver;
@@ -402,9 +407,55 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
     }
 
     public class Gui extends AbstractDraftGui {
+        private boolean checked = false;
+
         public Gui(SweetMail plugin, Player player) {
             super(plugin, player);
-            checkDraft();
+        }
+
+        @Override
+        public void open() {
+            openInternal(true);
+        }
+
+        private void openInternal(boolean allowRetryOnConflict) {
+            if (busy) return;
+            busy = true;
+            DraftManager.inst().loadDraftAsync(player, (loaded, error) -> {
+                if (!player.isOnline()) {
+                    busy = false;
+                    return;
+                }
+                if (error || loaded == null) {
+                    busy = false;
+                    DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                    return;
+                }
+                this.draft = loaded;
+                if (!checked) {
+                    checked = true;
+                    checkDraft();
+                    DraftManager.inst().saveDraftAsync(player, this.draft, result -> {
+                        busy = false;
+                        if (!player.isOnline()) return;
+                        if (result.isConflict()) {
+                            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+                            if (allowRetryOnConflict) {
+                                openInternal(false);
+                            }
+                            return;
+                        }
+                        if (!result.isSuccess()) {
+                            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                            return;
+                        }
+                        plugin.getGuiManager().openGui(this);
+                    });
+                } else {
+                    busy = false;
+                    plugin.getGuiManager().openGui(this);
+                }
+            });
         }
 
         public void checkDraft() {
@@ -419,7 +470,7 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                         info("玩家 " + player.getName() + " 的草稿已过期重置");
                         t(player, plugin.prefix() + Messages.Draft.outdate_tips.str(
                                 Pair.of("%time%", plugin.text().toStringTips(time))));
-                        draft.reset();
+                        draft.clearFields();
                     }
                 }
                 LocalDateTime time = Util.fromTimestamp(now + outdateTime);
@@ -430,7 +481,22 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
             // TODO: 将启用 PAPI 变量选项加到高级设置
             draft.advPlaceholders = player.hasPermission("sweetmail.admin");
             draft.lastEditTime = now;
-            draft.save();
+        }
+
+        private void reloadAfterConflict(InventoryView view) {
+            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+            busy = true;
+            DraftManager.inst().loadDraftAsync(player, (loaded, error) -> {
+                busy = false;
+                if (!player.isOnline()) return;
+                if (!error && loaded != null) {
+                    this.draft = loaded;
+                    if (plugin.getGuiManager().getOpeningGui(player) == this && view != null) {
+                        applyIcons(this, view, player);
+                        Util.updateInventory(player);
+                    }
+                }
+            });
         }
 
         @Override
@@ -454,6 +520,10 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
             Character c = getSlotKey(slot);
             if (c == null) return;
             event.setCancelled(true);
+            if (busy || draft == null) {
+                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.syncing.str());
+                return;
+            }
 
             switch (String.valueOf(c)) {
                 case "接": {
@@ -472,11 +542,18 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                                             reopen.run();
                                             return;
                                         }
-                                        draft.receiver = id;
+                                        DraftManager.inst().modifyAndSaveAsync(player, d -> d.receiver = id, result -> {
+                                            if (result.isConflict()) {
+                                                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+                                            } else if (!result.isSuccess()) {
+                                                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                                            }
+                                            reopen.run();
+                                        });
+                                        return;
                                     } else {
                                         t(player, plugin.prefix() + Messages.Draft.online__no_player.str());
                                     }
-                                    draft.save();
                                     reopen.run();
                                 }, reopen
                         );
@@ -486,7 +563,7 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                 case "图": {
                     if (click.isLeftClick() && !click.isShiftClick()) {
                         String title = player.hasPermission("sweetmail.icon.custom") ? iconIconTitleCustom : iconIconTitle;
-                        plugin.getGuiManager().openGui(new GuiIcon(plugin, player, title));
+                        new GuiIcon(plugin, player, title).open();
                     }
                     return;
                 }
@@ -498,9 +575,15 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                                 iconTitlePromptTips,
                                 iconTitlePromptCancel,
                                 title -> {
-                                    draft.title = format(player, title);
-                                    draft.save();
-                                    reopen.run();
+                                    String formatted = format(player, title);
+                                    DraftManager.inst().modifyAndSaveAsync(player, d -> d.title = formatted, result -> {
+                                        if (result.isConflict()) {
+                                            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+                                        } else if (!result.isSuccess()) {
+                                            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                                        }
+                                        reopen.run();
+                                    });
                                 }, reopen
                         );
                     }
@@ -512,10 +595,24 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                             ItemMeta rawMeta = cursor != null ? cursor.getItemMeta() : null;
                             if (rawMeta instanceof BookMeta) {
                                 BookMeta meta = (BookMeta) rawMeta;
+                                Draft backup = draft.deepClone();
                                 draft.content = format(player, meta.getPages());
-                                draft.save();
-                                applyIcon(this, view, player, slot);
-                                Util.updateInventory(player);
+                                busy = true;
+                                DraftManager.inst().saveDraftAsync(player, draft, result -> {
+                                    busy = false;
+                                    if (result.isSuccess()) {
+                                        if (plugin.getGuiManager().getOpeningGui(player) == this) {
+                                            applyIcon(this, view, player, slot);
+                                            Util.updateInventory(player);
+                                        }
+                                    } else if (result.isConflict()) {
+                                        draft.copyFrom(backup);
+                                        reloadAfterConflict(view);
+                                    } else {
+                                        draft.copyFrom(backup);
+                                        DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                                    }
+                                });
                             } else {
                                 Messages.Draft.cursor_no_book.tm(player);
                             }
@@ -552,13 +649,27 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                             ));
                             return;
                         }
-                        info("玩家 " + player.getName() + " 手动重置了草稿");
-                        draft.reset();
-                        draft.save();
-                        for (IAttachment attachment : giveBack) {
-                            attachment.use(player);
-                        }
-                        reopen.run();
+                        String rollbackYaml = giveBack.isEmpty() ? null : draft.serializeToYamlString();
+                        Draft backup = draft.deepClone();
+                        draft.clearFields();
+                        String newYaml = draft.serializeToYamlString();
+                        busy = true;
+                        DraftManager.inst().saveSnapshotAsync(player, draft, newYaml, rollbackYaml, result -> {
+                            busy = false;
+                            if (result.isSuccess()) {
+                                info("玩家 " + player.getName() + " 手动重置了草稿");
+                                for (IAttachment attachment : giveBack) {
+                                    attachment.use(player);
+                                }
+                                reopen.run();
+                            } else if (result.isConflict()) {
+                                draft.copyFrom(backup);
+                                reloadAfterConflict(view);
+                            } else {
+                                draft.copyFrom(backup);
+                                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                            }
+                        });
                     }
                     return;
                 }
@@ -577,30 +688,57 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                         if (draft.extensiveReceivers != null && draft.extensiveReceivers.isLagTask()) {
                             t(player, plugin.prefix() + Messages.Draft.send_with_adv_receivers.str());
                         }
+                        busy = true;
+                        Draft currentDraft = this.draft;
+                        int defaultOutdateDays = getOutdateDays(player);
+                        String playerKey = plugin.getPlayerKey(player);
                         plugin.getScheduler().closeInventory(player);
-                        plugin.getScheduler().runTaskAsync(() -> {
-                            List<String> receivers = DraftManager.inst().generateReceivers(draft);
-                            if (!canSendToYourself) receivers.remove(player.getName());
+                        DraftManager.inst().runPlayerAsync(currentDraft.sender, () -> {
+                            Draft mailSnapshot = currentDraft.deepClone();
+                            if (mailSnapshot.outdateDays == 0) {
+                                mailSnapshot.outdateDays = defaultOutdateDays;
+                            }
+                            List<String> receivers = DraftManager.inst().generateReceivers(mailSnapshot);
+                            if (!canSendToYourself) {
+                                receivers.remove(player.getName());
+                                if (playerKey != null) {
+                                    receivers.remove(playerKey);
+                                }
+                            }
                             if (receivers.isEmpty()) {
                                 t(player, plugin.prefix() + Messages.Draft.no_receivers.str());
                                 return;
                             }
+                            if (!plugin.economy().has(player, price)) {
+                                t(player, plugin.prefix() + Messages.Draft.no_money.str().replace("%price%", String.format(Messages.Draft.money_format.str(), price)));
+                                return;
+                            }
+                            // 先在数据库原子占位清空草稿，杜绝跨服并发发送导致附件复制
+                            currentDraft.clearFields();
+                            DraftSaveResult claimed = DraftManager.inst().saveDraftSync(currentDraft);
+                            if (claimed.isConflict()) {
+                                DraftManager.inst().loadDraftSync(currentDraft.sender);
+                                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+                                return;
+                            }
+                            if (!claimed.isSuccess()) {
+                                currentDraft.copyFrom(mailSnapshot);
+                                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                                return;
+                            }
                             if (!plugin.economy().takeMoney(player, price)) {
+                                currentDraft.copyFrom(mailSnapshot);
+                                DraftManager.inst().saveDraftSync(currentDraft);
                                 t(player, plugin.prefix() + Messages.Draft.no_money.str().replace("%price%", String.format(Messages.Draft.money_format.str(), price)));
                                 return;
                             }
                             String uuid = plugin.getMailDatabase().generateMailUUID();
-                            if (draft.outdateDays == 0) {
-                                draft.outdateDays = getOutdateDays(player);
-                            }
-                            Mail mail = draft.createMail(uuid, receivers);
+                            Mail mail = mailSnapshot.createMail(uuid, receivers);
                             plugin.getMailDatabase().sendMail(mail);
-                            if (draft.advSenderDisplay == null) plugin.getScheduler().runTask(() -> {
-                                PlayerMailSentEvent e = new PlayerMailSentEvent(player, draft.deepClone(), mail);
+                            if (mailSnapshot.advSenderDisplay == null) plugin.getScheduler().runTask(() -> {
+                                PlayerMailSentEvent e = new PlayerMailSentEvent(player, mailSnapshot.deepClone(), mail);
                                 Bukkit.getPluginManager().callEvent(e);
                             });
-                            draft.reset();
-                            draft.save();
                             t(player, plugin.prefix() + Messages.Draft.sent.str());
                         });
                     }
@@ -626,31 +764,62 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
                                         return;
                                     }
                                 }
+                                String rollbackYaml = shouldGiveBack ? draft.serializeToYamlString() : null;
                                 IAttachment attachment = draft.attachments.remove(i);
-                                draft.save();
-                                updateAttachmentSlots(view);
-                                if (shouldGiveBack && attachment != null) {
-                                    if (attachment.isLegal()) {
-                                        if (attachment.canGiveBack(player)) {
-                                            attachment.use(player);
+                                String newYaml = draft.serializeToYamlString();
+                                busy = true;
+                                DraftManager.inst().saveSnapshotAsync(player, draft, newYaml, rollbackYaml, result -> {
+                                    busy = false;
+                                    if (result.isSuccess()) {
+                                        if (plugin.getGuiManager().getOpeningGui(player) == this) {
+                                            updateAttachmentSlots(view);
                                         }
+                                        if (shouldGiveBack && attachment != null) {
+                                            if (attachment.isLegal()) {
+                                                if (attachment.canGiveBack(player)) {
+                                                    attachment.use(player);
+                                                }
+                                            } else {
+                                                IAttachment.Internal.useIllegalDeny(player);
+                                            }
+                                        }
+                                    } else if (result.isConflict()) {
+                                        draft.attachments.add(Math.min(i, draft.attachments.size()), attachment);
+                                        reloadAfterConflict(view);
                                     } else {
-                                        IAttachment.Internal.useIllegalDeny(player);
+                                        draft.attachments.add(Math.min(i, draft.attachments.size()), attachment);
+                                        DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
                                     }
-                                }
+                                });
                             }
                         } else if (!click.isShiftClick() && player.hasPermission(AttachmentItem.PERM)) {
                             // 快速添加物品附件
                             if (hasCursorItem) {
-                                IAttachment attachment = AttachmentItem.build(cursor);
+                                ItemStack cursorCopy = cursor.clone();
+                                IAttachment attachment = AttachmentItem.build(cursorCopy);
                                 if (!attachment.isLegal()) {
                                     t(player, plugin.prefix() + Messages.Draft.attachments__item__banned.str());
                                     return;
                                 }
                                 event.setCursor(null);
                                 draft.attachments.add(attachment);
-                                draft.save();
-                                updateAttachmentSlots(view);
+                                busy = true;
+                                DraftManager.inst().saveDraftAsync(player, draft, result -> {
+                                    busy = false;
+                                    if (result.isSuccess()) {
+                                        if (plugin.getGuiManager().getOpeningGui(player) == this) {
+                                            updateAttachmentSlots(view);
+                                        }
+                                    } else {
+                                        draft.attachments.remove(attachment);
+                                        AttachmentItem.build(cursorCopy).use(player);
+                                        if (result.isConflict()) {
+                                            reloadAfterConflict(view);
+                                        } else {
+                                            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                                        }
+                                    }
+                                });
                                 return;
                             }
                             MenuAddAttachmentConfig.inst().new Gui(plugin, player).open();

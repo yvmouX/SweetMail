@@ -73,6 +73,11 @@ public class FoliaLibScheduler implements IScheduler {
     }
 
     @Override
+    public <T extends Entity> void runAtEntityWithFallback(@NotNull T entity, @NotNull Consumer<T> runnable, @Nullable Runnable fallback) {
+        scheduler.runAtEntityWithFallback(entity, wt -> runnable.accept(entity), fallback != null ? fallback : () -> {});
+    }
+
+    @Override
     public <T extends Entity> @NotNull IRunTask runAtEntityLater(@NotNull T entity, @NotNull Consumer<T> runnable, long delay) {
         return wrap(scheduler.runAtEntityLater(entity, () -> runnable.accept(entity), delay));
     }

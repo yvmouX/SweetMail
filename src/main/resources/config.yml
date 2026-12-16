@@ -26,6 +26,17 @@ all-offline-players-default-timespan: 90d
 # help         - 显示命令帮助（无权限或控制台自动回退显示帮助；玩家亦可通过 /mail help 查看帮助）
 default-command-action: 'inbox-unread'
 
+# 草稿存储配置（支持 /mail reload 热重载）
+draft:
+  # 存储方式:
+  # database - 存储到 database.yml 配置的数据库（MySQL / SQLite），支持跨服同步与版本冲突防护（推荐）
+  # file     - 存储在本地 plugins/SweetMail/draft/<玩家>.yml 文件（仅单服）
+  storage: database
+  # 使用 database 存储且数据库中尚无该玩家草稿时，是否自动将本地 draft/<玩家>.yml 迁移导入数据库
+  auto-migrate-local: true
+  # 本地草稿迁移完成后，是否归档到 draft/migrated/ 目录（设为 false 则直接删除旧本地文件）
+  archive-migrated-local: true
+
 # BungeeCord 广播设置
 bungeecord:
   # 是否启用 BungeeCord 跨服通知新邮件 发送与接收

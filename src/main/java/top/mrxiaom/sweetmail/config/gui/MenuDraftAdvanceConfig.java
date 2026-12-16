@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 import top.mrxiaom.sweetmail.Messages;
 import top.mrxiaom.sweetmail.SweetMail;
 import top.mrxiaom.sweetmail.config.AbstractMenuConfig;
+import top.mrxiaom.sweetmail.database.entry.DraftSaveResult;
 import top.mrxiaom.sweetmail.func.DraftManager;
 import top.mrxiaom.sweetmail.func.TimerManager;
 import top.mrxiaom.sweetmail.func.data.Draft;
@@ -129,7 +130,10 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
     @Override
     protected ItemStack tryApplyMainIcon(Gui gui, String key, Player target, int iconIndex) {
         DraftManager manager = DraftManager.inst();
-        Draft draft = manager.getDraft(target);
+        Draft draft = gui.getDraft();
+        if (draft == null) {
+            draft = manager.getDraft(target);
+        }
         switch (key) {
             case "系": {
                 String senderDisplay = draft.advSenderDisplay == null || draft.advSenderDisplay.isEmpty()
@@ -169,6 +173,69 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
             super(plugin, player);
         }
 
+        private void saveAndRefreshSlot(Draft backup, InventoryView view, int slot) {
+            busy = true;
+            DraftManager.inst().saveDraftAsync(player, draft, result -> {
+                busy = false;
+                if (result.isSuccess()) {
+                    if (plugin.getGuiManager().getOpeningGui(player) == this) {
+                        if (slot >= 0) {
+                            applyIcon(this, view, player, slot);
+                        } else {
+                            applyIcons(this, view, player);
+                        }
+                        Util.updateInventory(player);
+                    }
+                } else if (result.isConflict()) {
+                    draft.copyFrom(backup);
+                    reloadAfterConflict(view);
+                } else {
+                    draft.copyFrom(backup);
+                    DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                }
+            });
+        }
+
+        private void reloadAfterConflict(InventoryView view) {
+            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+            busy = true;
+            DraftManager.inst().loadDraftAsync(player, (loaded, error) -> {
+                busy = false;
+                if (!player.isOnline()) return;
+                if (!error && loaded != null) {
+                    this.draft = loaded;
+                    if (plugin.getGuiManager().getOpeningGui(player) == this && view != null) {
+                        applyIcons(this, view, player);
+                        Util.updateInventory(player);
+                    }
+                }
+            });
+        }
+
+        private void modifyPromptAndReopen(Consumer<Draft> modifier) {
+            DraftManager.inst().modifyAndSaveAsync(player, modifier, result -> {
+                if (result.isConflict()) {
+                    DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+                    DraftManager.inst().loadDraftAsync(player, (loaded, err) -> {
+                        if (!err && loaded != null) {
+                            this.draft = loaded;
+                        }
+                        reopen.run();
+                    });
+                    return;
+                }
+                if (!result.isSuccess()) {
+                    DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                } else {
+                    Draft cached = DraftManager.inst().getCachedDraft(player);
+                    if (cached != null) {
+                        this.draft = cached;
+                    }
+                }
+                reopen.run();
+            });
+        }
+
         @Override
         public Inventory newInventory() {
             created = createInventory(this, player);
@@ -189,6 +256,10 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
             Character c = getSlotKey(slot);
             if (c == null) return;
             event.setCancelled(true);
+            if (busy || draft == null) {
+                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.syncing.str());
+                return;
+            }
 
             switch (String.valueOf(c)) {
                 case "系": {
@@ -199,17 +270,13 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                                     plugin, player,
                                     iconSenderDisplayPromptTips,
                                     iconSenderDisplayPromptCancel,
-                                    advSenderDisplay -> {
-                                        draft.advSenderDisplay = advSenderDisplay;
-                                        draft.save();
-                                        reopen.run();
-                                    }, reopen);
+                                    advSenderDisplay -> modifyPromptAndReopen(d -> d.advSenderDisplay = advSenderDisplay),
+                                    reopen);
                         }
                         if (click.isRightClick()) {
+                            Draft backup = draft.deepClone();
                             draft.advSenderDisplay = null;
-                            draft.save();
-                            applyIcon(this, view, player, slot);
-                            Util.updateInventory(player);
+                            saveAndRefreshSlot(backup, view, slot);
                         }
                     }
                     return;
@@ -217,10 +284,9 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                 case "收": {
                     if (!click.isShiftClick()) {
                         if (click.isRightClick()) {
+                            Draft backup = draft.deepClone();
                             draft.extensiveReceivers = null;
-                            draft.save();
-                            applyIcon(this, view, player, slot);
-                            Util.updateInventory(player);
+                            saveAndRefreshSlot(backup, view, slot);
                             return;
                         }
                         if (click.equals(ClickType.DROP)) {
@@ -230,8 +296,9 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                                 return;
                             }
                             Messages.Command.extensive__calculating.tm(player);
+                            Draft currentDraft = this.draft;
                             plugin.getScheduler().runTaskAsync(() -> {
-                                List<String> receivers = draft.advReceivers();
+                                List<String> receivers = currentDraft.advReceivers();
                                 int playersCount = receivers.size();
                                 int count = Math.min(16, playersCount);
                                 Messages.Command.extensive__chat_header.tm(player,
@@ -253,14 +320,16 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                             int btn = event.getHotbarButton() + 1;
                             switch (btn) {
                                 case 1: {
+                                    Draft backup = draft.deepClone();
                                     draft.extensiveReceivers = PlayerListCurrentOnline.INSTANCE;
-                                    draft.save();
-                                    break;
+                                    saveAndRefreshSlot(backup, view, slot);
+                                    return;
                                 }
                                 case 2: {
+                                    Draft backup = draft.deepClone();
                                     draft.extensiveReceivers = PlayerListBungeeOnline.INSTANCE;
-                                    draft.save();
-                                    break;
+                                    saveAndRefreshSlot(backup, view, slot);
+                                    return;
                                 }
                                 case 3: {
                                     plugin.getScheduler().closeInventory(player);
@@ -268,11 +337,10 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                                         Long timestamp = parseTime(timeStr);
                                         if (timestamp == null) {
                                             t(player, iconReceiversBadTimeFormat);
+                                            reopen.run();
                                         } else {
-                                            draft.extensiveReceivers = new PlayerListInTime(timestamp);
-                                            draft.save();
+                                            modifyPromptAndReopen(d -> d.extensiveReceivers = new PlayerListInTime(timestamp));
                                         }
-                                        reopen.run();
                                     };
                                     ChatPrompter.prompt(
                                             plugin, player,
@@ -301,9 +369,7 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                                             reopen.run();
                                             return;
                                         }
-                                        draft.extensiveReceivers = new PlayerListInTime(timestampStart, timestampEnd);
-                                        draft.save();
-                                        reopen.run();
+                                        modifyPromptAndReopen(d -> d.extensiveReceivers = new PlayerListInTime(timestampStart, timestampEnd));
                                     };
 
                                     ChatPrompter.prompt(
@@ -316,7 +382,7 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                                             iconReceiversPrompts4TipsEnd,
                                             iconReceiversPrompts4Cancel,
                                             timeStr -> receiver2.accept(timeStr, timestampStart), reopen));
-                                    break;
+                                    return;
                                 }
                                 case 5: {
                                     plugin.getScheduler().closeInventory(player);
@@ -326,9 +392,7 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                                         for (String s : split) {
                                             names.add(s.trim());
                                         }
-                                        draft.extensiveReceivers = new PlayerListRaw(names);
-                                        draft.save();
-                                        reopen.run();
+                                        modifyPromptAndReopen(d -> d.extensiveReceivers = new PlayerListRaw(names));
                                     };
                                     ChatPrompter.prompt(
                                             plugin, player,
@@ -337,25 +401,21 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                                             receiver1, reopen);
                                     return;
                                 }
-                                case 6:
+                                case 6: {
                                     plugin.getScheduler().closeInventory(player);
-                                    Consumer<String> receiver1 = str -> {
-                                        draft.extensiveReceivers = new PlayerListExpression(false, str);
-                                        draft.save();
-                                        reopen.run();
-                                    };
+                                    Consumer<String> receiver1 = str ->
+                                            modifyPromptAndReopen(d -> d.extensiveReceivers = new PlayerListExpression(false, str));
                                     ChatPrompter.prompt(
                                             plugin, player,
                                             iconReceiversPrompts6Tips,
                                             iconReceiversPrompts6Cancel,
                                             receiver1, reopen
                                     );
+                                    return;
+                                }
                                 default:
                                     return;
                             }
-                            applyIcon(this, view, player, slot);
-                            Util.updateInventory(player);
-                            return;
                         }
                     }
                     return;
@@ -363,6 +423,7 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                 case "定": {
                     plugin.getScheduler().closeInventory(player);
 
+                    Draft currentDraft = this.draft;
                     ChatPrompter.prompt(plugin, player,
                             iconTimedPromptTips, iconTimedPromptCancel,
                             receive -> {
@@ -372,10 +433,23 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                                     reopen.run();
                                     return;
                                 }
-                                TimerManager.inst().sendInTime(draft, time);
-                                draft.reset();
-                                draft.save();
-                                t(player, iconTimedSuccess);
+                                DraftManager.inst().runPlayerAsync(currentDraft.sender, () -> {
+                                    Draft snapshot = currentDraft.deepClone();
+                                    currentDraft.clearFields();
+                                    DraftSaveResult claimed = DraftManager.inst().saveDraftSync(currentDraft);
+                                    if (claimed.isConflict()) {
+                                        DraftManager.inst().loadDraftSync(currentDraft.sender);
+                                        DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+                                        return;
+                                    }
+                                    if (!claimed.isSuccess()) {
+                                        currentDraft.copyFrom(snapshot);
+                                        DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                                        return;
+                                    }
+                                    TimerManager.inst().sendInTime(snapshot, time);
+                                    t(player, iconTimedSuccess);
+                                });
                             }, reopen);
                     return;
                 }
@@ -389,20 +463,22 @@ public class MenuDraftAdvanceConfig extends AbstractMenuConfig<MenuDraftAdvanceC
                                         Integer i = Util.parseInt(receive).orElse(null);
                                         if (i == null) {
                                             t(player, iconOutdatePromptNotInteger);
+                                            reopen.run();
                                         } else {
-                                            draft.outdateDays = i;
+                                            modifyPromptAndReopen(d -> d.outdateDays = i);
                                         }
-                                        reopen.run();
                                     }, reopen);
                         }
                         if (click.isRightClick()) {
+                            Draft backup = draft.deepClone();
                             draft.outdateDays = 0;
-                            applyIcons(this, view, player);
+                            saveAndRefreshSlot(backup, view, -1);
                         }
                     } else {
                         if (click.isLeftClick()) {
+                            Draft backup = draft.deepClone();
                             draft.outdateDays = -1;
-                            applyIcons(this, view, player);
+                            saveAndRefreshSlot(backup, view, -1);
                         }
                     }
                     return;

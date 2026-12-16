@@ -15,6 +15,8 @@ import top.mrxiaom.sweetmail.Messages;
 import top.mrxiaom.sweetmail.SweetMail;
 import top.mrxiaom.sweetmail.config.gui.MenuDraftConfig;
 import top.mrxiaom.sweetmail.depend.PAPI;
+import top.mrxiaom.sweetmail.func.DraftManager;
+import top.mrxiaom.sweetmail.func.data.Draft;
 import top.mrxiaom.sweetmail.func.data.MailIcon;
 import top.mrxiaom.sweetmail.utils.ItemStackUtil;
 import top.mrxiaom.sweetmail.utils.Pair;
@@ -80,6 +82,10 @@ public class GuiIcon extends AbstractDraftGui {
     @Override
     public void onClick(InventoryAction action, ClickType click, InventoryType.SlotType slotType, int slot, ItemStack currentItem, ItemStack cursor, InventoryView view, InventoryClickEvent event) {
         event.setCancelled(true);
+        if (busy || draft == null) {
+            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.syncing.str());
+            return;
+        }
         MenuDraftConfig menu = MenuDraftConfig.inst();
         if (slot == -1) {
             idle = false;
@@ -90,10 +96,7 @@ public class GuiIcon extends AbstractDraftGui {
             if (slot >= 0 && slot < size) {
                 String key = iconKeyMap.get(slot);
                 if (key != null) {
-                    draft.iconKey = key;
-                    draft.save();
-                    idle = false;
-                    menu.new Gui(plugin, player).open();
+                    saveIconAndReturn(menu, key);
                     return;
                 }
             }
@@ -106,18 +109,35 @@ public class GuiIcon extends AbstractDraftGui {
                     } else {
                         type = "!" + currentItem.getType().name().toUpperCase();
                     }
-                    draft.iconKey = type;
-                    draft.save();
-                    idle = false;
-                    menu.new Gui(plugin, player).open();
+                    saveIconAndReturn(menu, type);
                 }
             }
         }
     }
 
+    private void saveIconAndReturn(MenuDraftConfig menu, String newIconKey) {
+        Draft backup = draft.deepClone();
+        draft.iconKey = newIconKey;
+        busy = true;
+        idle = false;
+        DraftManager.inst().saveDraftAsync(player, draft, result -> {
+            busy = false;
+            if (result.isConflict()) {
+                draft.copyFrom(backup);
+                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+            } else if (!result.isSuccess()) {
+                draft.copyFrom(backup);
+                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+            }
+            if (player.isOnline()) {
+                menu.new Gui(plugin, player).open();
+            }
+        });
+    }
+
     @Override
     public void onClose(InventoryView view) {
-        if (idle) {
+        if (idle && player.isOnline()) {
             MenuDraftConfig.inst().new Gui(plugin, player).open();
         }
     }

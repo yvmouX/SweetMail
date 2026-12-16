@@ -107,10 +107,16 @@ public class AttachmentCommand implements IAttachment {
                                     return;
                                 }
                                 AttachmentCommand attachment = AttachmentCommand.build(split[0], split[1], split[2]);
-                                Draft draft = DraftManager.inst().getDraft(player);
-                                draft.attachments.add(attachment);
-                                draft.save();
-                                MenuDraftConfig.inst().new Gui(plugin, player).open();
+                                DraftManager.inst().modifyAndSaveAsync(player, draft -> draft.attachments.add(attachment), result -> {
+                                    if (result.isConflict()) {
+                                        DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+                                    } else if (!result.isSuccess()) {
+                                        DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                                    }
+                                    if (player.isOnline()) {
+                                        MenuDraftConfig.inst().new Gui(plugin, player).open();
+                                    }
+                                });
                             }, back);
                     return null;
                 },

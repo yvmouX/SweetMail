@@ -22,6 +22,9 @@ public interface IScheduler {
     @NotNull IRunTask runTaskLaterAsync(@NotNull Runnable runnable, long delay);
     @NotNull IRunTask runTaskTimerAsync(@NotNull Runnable runnable, long delay, long period);
     <T extends Entity> void runAtEntity(@NotNull T entity, @NotNull Consumer<T> runnable);
+    default <T extends Entity> void runAtEntityWithFallback(@NotNull T entity, @NotNull Consumer<T> runnable, @Nullable Runnable fallback) {
+        runAtEntity(entity, runnable);
+    }
     <T extends Entity> @NotNull IRunTask runAtEntityLater(@NotNull T entity, @NotNull Consumer<T> runnable, long delay);
     <T extends Entity> @NotNull IRunTask runAtEntityTimer(@NotNull T entity, @NotNull Consumer<T> runnable, long delay, long period);
     void runAtLocation(@NotNull Location location, @NotNull Consumer<Location> runnable);

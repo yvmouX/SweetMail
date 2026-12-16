@@ -6,6 +6,7 @@ import top.mrxiaom.sweetmail.Messages;
 import top.mrxiaom.sweetmail.SweetMail;
 import top.mrxiaom.sweetmail.config.gui.MenuAddAttachmentConfig;
 import top.mrxiaom.sweetmail.config.gui.MenuDraftConfig;
+import top.mrxiaom.sweetmail.database.entry.DraftSaveResult;
 import top.mrxiaom.sweetmail.database.entry.Mail;
 import top.mrxiaom.sweetmail.depend.PAPI;
 import top.mrxiaom.sweetmail.func.DraftManager;
@@ -109,16 +110,50 @@ public class AttachmentMoney implements IAttachment {
                                     back.run();
                                     return;
                                 }
-                                if (!plugin.economy().takeMoney(player, money)) {
-                                    Messages.Draft.attachments__money__add__not_enough.tm(player);
+                                String playerKey = plugin.getPlayerKey(player);
+                                if (playerKey == null) {
+                                    DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
                                     back.run();
                                     return;
                                 }
-                                AttachmentMoney attachment = AttachmentMoney.build(money);
-                                Draft draft = DraftManager.inst().getDraft(player);
-                                draft.attachments.add(attachment);
-                                draft.save();
-                                MenuDraftConfig.inst().new Gui(plugin, player).open();
+                                DraftManager.inst().runPlayerAsync(playerKey, () -> {
+                                    if (!plugin.economy().has(player, money)) {
+                                        Messages.Draft.attachments__money__add__not_enough.tm(player);
+                                        back.run();
+                                        return;
+                                    }
+                                    Draft draft = DraftManager.inst().getCachedDraft(player);
+                                    if (draft == null) {
+                                        DraftManager.DraftLoadOutcome loaded = DraftManager.inst().loadDraftSync(playerKey);
+                                        if (loaded.error || loaded.draft == null) {
+                                            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                                            back.run();
+                                            return;
+                                        }
+                                        draft = loaded.draft;
+                                    }
+                                    if (!plugin.economy().takeMoney(player, money)) {
+                                        Messages.Draft.attachments__money__add__not_enough.tm(player);
+                                        back.run();
+                                        return;
+                                    }
+                                    AttachmentMoney attachment = AttachmentMoney.build(money);
+                                    Draft backup = draft.deepClone();
+                                    draft.attachments.add(attachment);
+                                    DraftSaveResult result = DraftManager.inst().saveDraftSync(draft);
+                                    if (!result.isSuccess()) {
+                                        draft.copyFrom(backup);
+                                        plugin.economy().giveMoney(player, money);
+                                        if (result.isConflict()) {
+                                            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+                                        } else {
+                                            DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                                        }
+                                    }
+                                    if (player.isOnline()) {
+                                        MenuDraftConfig.inst().new Gui(plugin, player).open();
+                                    }
+                                });
                             }, back);
                     return null;
                 },

@@ -5,6 +5,8 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
 import top.mrxiaom.sweetmail.SweetMail;
+import top.mrxiaom.sweetmail.database.entry.DraftLoadResult;
+import top.mrxiaom.sweetmail.database.entry.DraftSaveResult;
 import top.mrxiaom.sweetmail.database.entry.Mail;
 import top.mrxiaom.sweetmail.database.entry.MailCountInfo;
 import top.mrxiaom.sweetmail.database.entry.MailWithStatus;
@@ -12,6 +14,7 @@ import top.mrxiaom.sweetmail.database.impl.MySQLDatabase;
 import top.mrxiaom.sweetmail.database.impl.SQLiteDatabase;
 import top.mrxiaom.sweetmail.events.MailSentEvent;
 import top.mrxiaom.sweetmail.func.AbstractPluginHolder;
+import top.mrxiaom.sweetmail.func.DraftManager;
 import top.mrxiaom.sweetmail.utils.Config;
 import top.mrxiaom.sweetmail.utils.ListX;
 
@@ -152,7 +155,27 @@ public class MailDatabase extends AbstractPluginHolder implements IMailDatabase 
         database.deleteMail(uuid);
     }
 
+    @Override
+    public @NotNull DraftLoadResult loadDraft(String player) {
+        if (player == null || player.isEmpty()) {
+            return DraftLoadResult.notFound();
+        }
+        if (!ok()) {
+            return DraftLoadResult.error();
+        }
+        return database.loadDraft(player);
+    }
+
+    @Override
+    public @NotNull DraftSaveResult saveDraft(String player, String data, long expectedVersion, long updatedAt) {
+        if (player == null || player.isEmpty() || !ok()) {
+            return DraftSaveResult.error();
+        }
+        return database.saveDraft(player, data, expectedVersion, updatedAt);
+    }
+
     public MailDatabase reload() {
+        AbstractPluginHolder.get(DraftManager.class).ifPresent(DraftManager::flushPendingTasks);
         if (!configFile.exists()) {
             plugin.saveResource("database.yml", true);
         }
@@ -175,6 +198,7 @@ public class MailDatabase extends AbstractPluginHolder implements IMailDatabase 
 
     @Override
     public void onDisable() {
+        AbstractPluginHolder.get(DraftManager.class).ifPresent(DraftManager::flushPendingTasks);
         if (database != null) {
             database.onDisable();
             database = null;

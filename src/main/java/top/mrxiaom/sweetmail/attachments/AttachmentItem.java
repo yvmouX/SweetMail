@@ -16,6 +16,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 import top.mrxiaom.sweetmail.Messages;
 import top.mrxiaom.sweetmail.SweetMail;
 import top.mrxiaom.sweetmail.database.entry.Mail;
+import top.mrxiaom.sweetmail.func.DraftManager;
 import top.mrxiaom.sweetmail.gui.AbstractAddAttachmentGui;
 import top.mrxiaom.sweetmail.utils.ItemStackUtil;
 import top.mrxiaom.sweetmail.utils.Pair;
@@ -170,9 +171,14 @@ public class AttachmentItem implements IAttachment {
         @Override
         public void onClick(InventoryAction action, ClickType click, InventoryType.SlotType slotType, int slot, ItemStack currentItem, ItemStack cursor, InventoryView view, InventoryClickEvent event) {
             event.setCancelled(true);
+            if (busy || draft == null) {
+                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.syncing.str());
+                return;
+            }
             if (!click.isShiftClick() && click.isLeftClick() && action.equals(InventoryAction.PICKUP_ALL)) {
                 if (currentItem != null && !currentItem.getType().equals(Material.AIR) && currentItem.getAmount() > 0) {
-                    AttachmentItem attachment = AttachmentItem.build(currentItem);
+                    ItemStack taken = currentItem.clone();
+                    AttachmentItem attachment = AttachmentItem.build(taken);
                     if (!attachment.isLegal()) {
                         Messages.Draft.attachments__item__banned.tm(player);
                         return;
@@ -180,14 +186,29 @@ public class AttachmentItem implements IAttachment {
                     event.setCurrentItem(null);
                     addAttachment(attachment);
                     selected = true;
-                    backToDraftGui();
+                    busy = true;
+                    DraftManager.inst().saveDraftAsync(player, draft, result -> {
+                        busy = false;
+                        if (!result.isSuccess()) {
+                            draft.attachments.remove(attachment);
+                            AttachmentItem.build(taken).use(player);
+                            if (result.isConflict()) {
+                                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.sync_conflict.str());
+                            } else {
+                                DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.database_error.str());
+                            }
+                        }
+                        if (player.isOnline()) {
+                            backToDraftGui();
+                        }
+                    });
                 }
             }
         }
 
         @Override
         public void onClose(InventoryView view) {
-            if (!selected) {
+            if (!selected && player.isOnline()) {
                 backToSelectTypeGui();
             }
         }
