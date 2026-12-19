@@ -33,6 +33,8 @@ public enum Messages implements IHolderAccessor {
             "  &f/mail reload &8-- &3重载配置文件"),
     legacy__1_7_10__need_empty_hand("&e在创造模式下，为了避免将物品卡掉，需要&b空手&e才能浏览正文"),
     legacy__1_7_10__need_right_click("&e出于版本限制，你需要按下&b鼠标右键&e来浏览正文"),
+    gui__reload_title("&e请等等"),
+    gui__reload_subtitle("&f管理员正在热更新插件"),
 
     ;
 

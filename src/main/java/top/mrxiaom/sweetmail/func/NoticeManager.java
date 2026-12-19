@@ -190,9 +190,14 @@ public class NoticeManager extends AbstractPluginHolder implements Listener {
         out.writeUTF("SweetMail_Notice");
         out.writeShort(payload.length);
         out.write(payload);
+        byte[] messageBytes = out.toByteArray();
         Player sender = carrier.isOnline() ? carrier : Util.getAnyPlayerOrNull();
         if (sender != null) {
-            sender.sendPluginMessage(plugin, "BungeeCord", out.toByteArray());
+            plugin.getScheduler().runAtEntity(sender, p -> {
+                if (p.isOnline()) {
+                    p.sendPluginMessage(plugin, "BungeeCord", messageBytes);
+                }
+            });
         }
     }
 

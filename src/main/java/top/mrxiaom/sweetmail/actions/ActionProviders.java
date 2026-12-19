@@ -59,7 +59,11 @@ public class ActionProviders {
             long delay = action.delayAfterRun();
             if (delay > 0) {
                 int index = i + 1;
-                plugin.getScheduler().runTaskLater(() -> run0(plugin, player, actions, replacements, index), delay);
+                plugin.getScheduler().runAtEntityLater(player, p -> {
+                    if (p.isOnline()) {
+                        run0(plugin, p, actions, replacements, index);
+                    }
+                }, delay);
                 return;
             }
         }

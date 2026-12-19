@@ -192,7 +192,12 @@ public class DraftManager extends AbstractPluginHolder implements Listener {
                 ByteArrayDataOutput out = Util.newDataOutput();
                 out.writeUTF("PlayerList");
                 out.writeUTF("ALL");
-                player.sendPluginMessage(plugin, "BungeeCord", out.toByteArray());
+                byte[] payload = out.toByteArray();
+                plugin.getScheduler().runAtEntity(player, p -> {
+                    if (p.isOnline()) {
+                        p.sendPluginMessage(plugin, "BungeeCord", payload);
+                    }
+                });
             }, Bukkit.getOnlinePlayers().isEmpty() ? 200L : 10L, 60L);
         }
 

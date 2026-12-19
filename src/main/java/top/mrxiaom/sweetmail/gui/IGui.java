@@ -27,6 +27,12 @@ public interface IGui {
 
     default void open() {
         SweetMail plugin = SweetMail.getInstance();
-        plugin.getScheduler().runTask(() -> plugin.getGuiManager().openGui(this));
+        Player player = getPlayer();
+        if (player == null || !plugin.isEnabled()) return;
+        plugin.getScheduler().runAtEntity(player, p -> {
+            if (p.isOnline()) {
+                plugin.getGuiManager().openGui(this);
+            }
+        });
     }
 }

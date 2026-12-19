@@ -11,16 +11,17 @@ import org.bukkit.event.player.PlayerKickEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.plugin.java.JavaPlugin;
+import top.mrxiaom.sweetmail.SweetMail;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 import static top.mrxiaom.sweetmail.func.AbstractPluginHolder.t;
 
 public class ChatPrompter implements Listener {
-    private static final Map<UUID, ChatPrompter> processing = new HashMap<>();
+    private static final Map<UUID, ChatPrompter> processing = new ConcurrentHashMap<>();
     public static boolean isProcessing(Player player) {
         return processing.containsKey(player.getUniqueId());
     }
@@ -40,13 +41,23 @@ public class ChatPrompter implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerChat(AsyncPlayerChatEvent e) {
-        processing.remove(player.getUniqueId());
-        if (e.getPlayer().getUniqueId().equals(player.getUniqueId())) {
-            e.setCancelled(true);
-            HandlerList.unregisterAll(this);
-            String message = e.getMessage();
-            e.setMessage("");
-            e.setFormat("");
+        if (!e.getPlayer().getUniqueId().equals(player.getUniqueId())) {
+            return;
+        }
+        processing.remove(player.getUniqueId(), this);
+        e.setCancelled(true);
+        HandlerList.unregisterAll(this);
+        String message = e.getMessage();
+        e.setMessage("");
+        e.setFormat("");
+        SweetMail instance = SweetMail.getInstance();
+        if (instance != null && instance.isEnabled()) {
+            instance.getScheduler().runAtEntity(player, p -> {
+                if (p.isOnline()) {
+                    submitPrompt(message);
+                }
+            });
+        } else {
             submitPrompt(message);
         }
     }
@@ -61,37 +72,39 @@ public class ChatPrompter implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onTeleport(PlayerTeleportEvent e) {
-        processing.remove(player.getUniqueId());
-        if (e.getPlayer().getUniqueId().equals(player.getUniqueId())) {
-            HandlerList.unregisterAll(this);
+        if (!e.getPlayer().getUniqueId().equals(player.getUniqueId())) {
+            return;
         }
+        processing.remove(player.getUniqueId(), this);
+        HandlerList.unregisterAll(this);
     }
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent e) {
-        processing.remove(player.getUniqueId());
-        if (e.getPlayer().getUniqueId().equals(player.getUniqueId())) {
-            HandlerList.unregisterAll(this);
+        if (!e.getPlayer().getUniqueId().equals(player.getUniqueId())) {
+            return;
         }
+        processing.remove(player.getUniqueId(), this);
+        HandlerList.unregisterAll(this);
     }
 
     @EventHandler
     public void onPlayerKick(PlayerKickEvent e) {
-        processing.remove(player.getUniqueId());
-        if (e.getPlayer().getUniqueId().equals(player.getUniqueId())) {
-            HandlerList.unregisterAll(this);
+        if (!e.getPlayer().getUniqueId().equals(player.getUniqueId())) {
+            return;
         }
+        processing.remove(player.getUniqueId(), this);
+        HandlerList.unregisterAll(this);
     }
 
     public static void prompt(JavaPlugin plugin, Player player, String tips, String cancelPrompt, Consumer<String> successCallback, Runnable failCallback) {
-        if (processing.containsKey(player.getUniqueId())) return;
         ChatPrompter prompter = new ChatPrompter();
         prompter.player = player;
         prompter.cancelPrompt = cancelPrompt;
         prompter.success = successCallback;
         prompter.fail = failCallback;
+        if (processing.putIfAbsent(player.getUniqueId(), prompter) != null) return;
         t(player, tips);
         Bukkit.getPluginManager().registerEvents(prompter, plugin);
-        processing.put(player.getUniqueId(), prompter);
     }
 }

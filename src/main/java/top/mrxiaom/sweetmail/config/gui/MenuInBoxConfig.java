@@ -328,9 +328,18 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
                             } else {
                                 targetKey = target;
                             }
-                            plugin.getMailDatabase().markAllRead(targetKey);
-                            t(player, plugin.prefix() + Messages.InBox.read_all.str());
-                            open();
+                            refreshPlaceholdersCacheAfterClose = true;
+                            plugin.getScheduler().runTaskAsync(() -> {
+                                plugin.getMailDatabase().markAllRead(targetKey);
+                                plugin.getScheduler().runAtEntity(player, p -> {
+                                    if (p.isOnline()) {
+                                        t(p, plugin.prefix() + Messages.InBox.read_all.str());
+                                        open();
+                                    } else {
+                                        loading = false;
+                                    }
+                                });
+                            });
                             return;
                         }
                     }
@@ -636,7 +645,7 @@ public class MenuInBoxConfig extends AbstractMenuConfig<MenuInBoxConfig.Gui> {
 
         @Override
         public void onClose(InventoryView view) {
-            if (refreshPlaceholdersCacheAfterClose) {
+            if (refreshPlaceholdersCacheAfterClose && plugin.isEnabled()) {
                 plugin.getScheduler().runTaskAsync(() -> {
                     plugin.getMailDatabase().getInBoxCount(player, true);
                 });

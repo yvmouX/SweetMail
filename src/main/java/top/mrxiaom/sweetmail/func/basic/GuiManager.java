@@ -19,6 +19,7 @@ import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.Nullable;
+import top.mrxiaom.sweetmail.Messages;
 import top.mrxiaom.sweetmail.SweetMail;
 import top.mrxiaom.sweetmail.func.AbstractPluginHolder;
 import top.mrxiaom.sweetmail.gui.IGui;
@@ -56,13 +57,31 @@ public class GuiManager extends AbstractPluginHolder implements Listener {
 
     public void onDisable() {
         HandlerList.unregisterAll(this);
+        boolean folia = plugin.isFolia();
+        boolean stopping = Util.isServerStopping();
+        String reloadTitle = stopping ? "" : Messages.gui__reload_title.str();
+        String reloadSubtitle = stopping ? "" : Messages.gui__reload_subtitle.str();
+        boolean hasReloadTitle = (reloadTitle != null && !reloadTitle.isEmpty())
+                || (reloadSubtitle != null && !reloadSubtitle.isEmpty());
         boolean support = true;
         for (Player player : Bukkit.getOnlinePlayers()) {
-            InventoryView view = player.getOpenInventory();
-            InventoryHolder holder = Util.getHolder(view.getTopInventory());
+            if (folia && !Util.isOwnedByCurrentRegion(player)) {
+                continue;
+            }
+            InventoryView view;
+            InventoryHolder holder;
+            try {
+                view = player.getOpenInventory();
+                holder = Util.getHolder(view.getTopInventory());
+            } catch (Throwable ignored) {
+                continue;
+            }
             if (holder instanceof BaseHolder) {
                 IGui opened = ((BaseHolder) holder).getGui();
-                opened.onClose(view);
+                try {
+                    opened.onClose(view);
+                } catch (Throwable ignored) {
+                }
                 if (support) {
                     try {
                         player.closeInventory();
@@ -70,7 +89,14 @@ public class GuiManager extends AbstractPluginHolder implements Listener {
                         support = false;
                     }
                 }
-                Util.sendTitle(player, "§e请等等", "§f管理员正在热更新插件", 10, 30, 10);
+                if (hasReloadTitle) {
+                    Util.sendTitle(
+                            player,
+                            reloadTitle != null ? reloadTitle : "",
+                            reloadSubtitle != null ? reloadSubtitle : "",
+                            10, 30, 10
+                    );
+                }
             }
         }
     }

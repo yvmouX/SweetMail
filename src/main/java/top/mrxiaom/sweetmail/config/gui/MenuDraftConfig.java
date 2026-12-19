@@ -120,7 +120,7 @@ public class MenuDraftConfig extends AbstractMenuConfig<MenuDraftConfig.Gui> {
         ArrayList<Map.Entry<String, Double>> list = Lists.newArrayList(priceMap.entrySet());
         list.sort(Comparator.comparingDouble(Map.Entry::getValue));
         for (Map.Entry<String, Double> entry : list) {
-            if (permissible.hasPermission(entry.getKey())) {
+            if (permissible.hasPermission("sweetmail.price." + entry.getKey())) {
                 return entry.getValue();
             }
         }

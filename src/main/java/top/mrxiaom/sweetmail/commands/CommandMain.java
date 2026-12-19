@@ -110,10 +110,9 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
                     if (!type.equals("unread") && !type.equals("all")) {
                         return true;
                     }
-                    if (plugin.getGuiManager().getOpeningGui(player) != null) return true;
-                    MenuInBoxConfig.inst()
+                    openGuiIfIdle(player, () -> MenuInBoxConfig.inst()
                             .new Gui(plugin, player, target, type.equals("unread"))
-                            .open();
+                            .open());
                     return true;
                 }
                 if (args.length > 2 && "outbox".equalsIgnoreCase(args[1])) {
@@ -122,10 +121,9 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
                     }
                     Player player = (Player) sender;
                     String target = args[2];
-                    if (plugin.getGuiManager().getOpeningGui(player) != null) return true;
-                    MenuOutBoxConfig.inst()
+                    openGuiIfIdle(player, () -> MenuOutBoxConfig.inst()
                             .new Gui(plugin, player, target)
-                            .open();
+                            .open());
                     return true;
                 }
                 if (args.length > 2 && "timed".equalsIgnoreCase(args[1])) {
@@ -176,10 +174,9 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
                 } else {
                     return true;
                 }
-                if (plugin.getGuiManager().getOpeningGui(player) != null) return true;
-                MenuDraftConfig.inst()
+                openGuiIfIdle(player, () -> MenuDraftConfig.inst()
                         .new Gui(plugin, player)
-                        .open();
+                        .open());
                 return true;
             }
             if ("inbox".equalsIgnoreCase(args[0]) && sender.hasPermission(PERM_BOX)) {
@@ -198,10 +195,9 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
                 } else {
                     return true;
                 }
-                if (plugin.getGuiManager().getOpeningGui(player) != null) return true;
-                MenuInBoxConfig.inst()
+                openGuiIfIdle(player, () -> MenuInBoxConfig.inst()
                         .new Gui(plugin, player, player.getName(), type.equals("unread"))
-                        .open();
+                        .open());
                 return true;
             }
             if ("outbox".equalsIgnoreCase(args[0]) && sender.hasPermission(PERM_BOX)) {
@@ -216,10 +212,9 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
                 } else {
                     return true;
                 }
-                if (plugin.getGuiManager().getOpeningGui(player) != null) return true;
-                MenuOutBoxConfig.inst()
+                openGuiIfIdle(player, () -> MenuOutBoxConfig.inst()
                         .new Gui(plugin, player, player.getName())
-                        .open();
+                        .open());
                 return true;
             }
             if ("save".equalsIgnoreCase(args[0]) && admin) {
@@ -343,6 +338,21 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
         return true;
     }
 
+    private void openGuiIfIdle(Player target, Runnable openAction) {
+        if (target == null) return;
+        if (!plugin.isFolia() || Util.isOwnedByCurrentRegion(target)) {
+            if (target.isOnline() && plugin.getGuiManager().getOpeningGui(target) == null) {
+                openAction.run();
+            }
+            return;
+        }
+        plugin.getScheduler().runAtEntity(target, p -> {
+            if (p.isOnline() && plugin.getGuiManager().getOpeningGui(p) == null) {
+                openAction.run();
+            }
+        });
+    }
+
     private boolean tryExecuteDefaultAction(Player player) {
         if (defaultCommandAction == null || defaultCommandAction.equals("help")) {
             return false;
@@ -353,24 +363,18 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
                 if (!player.hasPermission(PERM_BOX)) {
                     return false;
                 }
-                if (plugin.getGuiManager().getOpeningGui(player) != null) {
-                    return true;
-                }
-                MenuInBoxConfig.inst()
+                openGuiIfIdle(player, () -> MenuInBoxConfig.inst()
                         .new Gui(plugin, player, player.getName(), defaultCommandAction.equals("inbox-unread"))
-                        .open();
+                        .open());
                 return true;
             }
             case "outbox": {
                 if (!player.hasPermission(PERM_BOX)) {
                     return false;
                 }
-                if (plugin.getGuiManager().getOpeningGui(player) != null) {
-                    return true;
-                }
-                MenuOutBoxConfig.inst()
+                openGuiIfIdle(player, () -> MenuOutBoxConfig.inst()
                         .new Gui(plugin, player, player.getName())
-                        .open();
+                        .open());
                 return true;
             }
             case "draft": {
@@ -381,12 +385,9 @@ public class CommandMain extends AbstractPluginHolder implements CommandExecutor
                     DraftManager.inst().sendMessageIfNotEmpty(player, Messages.Draft.send_disabled.str());
                     return true;
                 }
-                if (plugin.getGuiManager().getOpeningGui(player) != null) {
-                    return true;
-                }
-                MenuDraftConfig.inst()
+                openGuiIfIdle(player, () -> MenuDraftConfig.inst()
                         .new Gui(plugin, player)
-                        .open();
+                        .open());
                 return true;
             }
             default:

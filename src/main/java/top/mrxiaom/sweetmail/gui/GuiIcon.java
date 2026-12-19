@@ -137,7 +137,7 @@ public class GuiIcon extends AbstractDraftGui {
 
     @Override
     public void onClose(InventoryView view) {
-        if (idle && player.isOnline()) {
+        if (idle && plugin.isEnabled() && player.isOnline()) {
             MenuDraftConfig.inst().new Gui(plugin, player).open();
         }
     }

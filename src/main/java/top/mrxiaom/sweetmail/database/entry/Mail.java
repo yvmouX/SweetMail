@@ -2,13 +2,17 @@ package top.mrxiaom.sweetmail.database.entry;
 
 import com.google.gson.*;
 import net.kyori.adventure.inventory.Book;
+import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
+import top.mrxiaom.sweetmail.SweetMail;
 import top.mrxiaom.sweetmail.attachments.IAttachment;
 import top.mrxiaom.sweetmail.depend.PAPI;
+import top.mrxiaom.sweetmail.func.DraftManager;
 import top.mrxiaom.sweetmail.func.NoticeManager;
+import top.mrxiaom.sweetmail.func.data.MailIcon;
 import top.mrxiaom.sweetmail.utils.ItemStackUtil;
 import top.mrxiaom.sweetmail.utils.Util;
 
@@ -74,7 +78,25 @@ public class Mail {
     }
 
     public ItemStack generateIcon(Player player) {
-        return ItemStackUtil.getItem(player, icon);
+        String targetIcon = icon;
+        if (targetIcon != null && !targetIcon.startsWith("!")) {
+            DraftManager manager = DraftManager.inst();
+            if (manager != null) {
+                MailIcon preset = manager.getMailIcons().get(targetIcon);
+                if (preset != null && preset.item != null && !preset.item.isEmpty()) {
+                    targetIcon = preset.item;
+                }
+            }
+        }
+        try {
+            return ItemStackUtil.getItem(player, targetIcon != null && !targetIcon.isEmpty() ? targetIcon : "PAPER");
+        } catch (Throwable t) {
+            SweetMail plugin = SweetMail.getInstance();
+            if (plugin != null) {
+                plugin.warn("生成邮件图标失败 (" + icon + "): " + t.getMessage());
+            }
+            return new ItemStack(Material.PAPER);
+        }
     }
 
     @Deprecated
@@ -132,6 +154,7 @@ public class Mail {
             attachmentsArray.add(new JsonPrimitive(attachment.serialize()));
         }
         json.add("attachments", attachmentsArray);
+        json.addProperty("enablePlaceholders", enablePlaceholders);
         json.addProperty("outdateTime", outdateTime);
 
         return json.toString();

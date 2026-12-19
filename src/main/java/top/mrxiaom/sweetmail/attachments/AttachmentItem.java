@@ -208,7 +208,7 @@ public class AttachmentItem implements IAttachment {
 
         @Override
         public void onClose(InventoryView view) {
-            if (!selected && player.isOnline()) {
+            if (!selected && plugin.isEnabled() && player.isOnline()) {
                 backToSelectTypeGui();
             }
         }
@@ -222,6 +222,38 @@ public class AttachmentItem implements IAttachment {
                         ItemStack item = ItemStackUtil.itemStackFromBase64(s.substring(5));
                         if (item != null) {
                             return new AttachmentItem(item);
+                        }
+                    }
+                    if (s.startsWith("item-id:")) {
+                        String raw = s.substring(8).trim();
+                        if (raw.isEmpty()) {
+                            return null;
+                        }
+                        int amount = 1;
+                        int sep = raw.lastIndexOf(';');
+                        if (sep > 0) {
+                            Integer parsed = Util.parseInt(raw.substring(sep + 1).trim()).orElse(null);
+                            if (parsed == null || parsed <= 0) {
+                                SweetMail instance = SweetMail.getInstance();
+                                if (instance != null) {
+                                    instance.warn("邮件附件 item-id 数量无效: " + s);
+                                }
+                                return null;
+                            }
+                            amount = parsed;
+                            raw = raw.substring(0, sep).trim();
+                        }
+                        try {
+                            ItemStack item = ItemStackUtil.getItem(null, raw);
+                            if (item != null && !item.getType().equals(Material.AIR)) {
+                                item.setAmount(Math.min(amount, Math.max(1, item.getMaxStackSize())));
+                                return new AttachmentItem(item);
+                            }
+                        } catch (Throwable t) {
+                            SweetMail instance = SweetMail.getInstance();
+                            if (instance != null) {
+                                instance.warn("解析邮件附件 item-id 失败: " + s + " (" + t.getMessage() + ")");
+                            }
                         }
                     }
                     return null;

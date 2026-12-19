@@ -32,7 +32,7 @@ mail:
       - '第一页'
     随便_不重复就行:
       - '第二页'
-  # 邮件附件，与草稿储存格式基本相同
+  # 邮件附件，与草稿储存格式基本相同，亦支持 item-id:<物品标识>[;数量]（如 item-id:craftengine-pt_furnitures:nm_fu;1）
   # 但在邮件模板，还可以使用变量
   attachments:
     - 'money:${money}'

@@ -18,6 +18,7 @@ import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
@@ -41,6 +42,7 @@ import top.mrxiaom.sweetmail.utils.diapatcher.FoliaDispatcher;
 import top.mrxiaom.sweetmail.utils.diapatcher.ICommandDispatcher;
 
 import java.io.*;
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -53,6 +55,48 @@ public class Util {
     private static IAdventureHandler handler;
     private static ICommandDispatcher dispatcher;
     private static PlayerNameCache playerNameCache;
+    private static final Method IS_OWNED_BY_CURRENT_REGION;
+    private static final Method IS_STOPPING;
+
+    static {
+        Method ownedMethod = null;
+        try {
+            ownedMethod = Bukkit.class.getMethod("isOwnedByCurrentRegion", Entity.class);
+        } catch (Throwable ignored) {
+        }
+        IS_OWNED_BY_CURRENT_REGION = ownedMethod;
+
+        Method stoppingMethod = null;
+        try {
+            stoppingMethod = Bukkit.class.getMethod("isStopping");
+        } catch (Throwable ignored) {
+        }
+        IS_STOPPING = stoppingMethod;
+    }
+
+    public static boolean isOwnedByCurrentRegion(@NotNull Entity entity) {
+        if (IS_OWNED_BY_CURRENT_REGION == null) {
+            return true;
+        }
+        try {
+            Object result = IS_OWNED_BY_CURRENT_REGION.invoke(null, entity);
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isServerStopping() {
+        if (IS_STOPPING == null) {
+            return false;
+        }
+        try {
+            Object result = IS_STOPPING.invoke(null);
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     public static void init(SweetMail plugin) {
         if (plugin.isFolia()) {
